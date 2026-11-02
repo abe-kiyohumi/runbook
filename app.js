@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.2";
+const APP_VERSION = "2.3";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -61,6 +61,7 @@ if(!DB){
   if(logicalToday() < "2026-11-04") seed.forEach(([d,km,note])=>DB.plans[d]={date:d,type:"easy",distanceKm:km,durationMin:null,pace:"6:40-7:10",note,source:"auto",updatedAt:jstNowText()});
   persist();
 }
+if(!DB.body) DB.body = {};
 function persist(){
   try{ localStorage.setItem(STORE_KEY, JSON.stringify(DB)); storageOK = true; }catch(e){ storageOK = false; }
 }
@@ -165,7 +166,21 @@ function renderDay(k){
   return `<div class="section">
     <div class="sec-h"><h2>${mdw(k)}</h2><span class="sub num">この週 ${r1(st.km)} / ${r1(st.planKm)} km</span></div>
     <div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
-    ${planHtml}${runHtml}</div>`;
+    ${planHtml}${runHtml}${bodyLine(k)}</div>`;
+}
+function bodyBits(b){
+  if(!b) return [];
+  return [b.weight!=null?`体重 ${b.weight}kg`:"", b.bodyFat!=null?`体脂肪 ${b.bodyFat}%`:"", b.restingHr!=null?`安静時心拍 ${b.restingHr}`:"", b.sleepMin?`睡眠 ${fmtSleep(b.sleepMin)}`:""].filter(Boolean);
+}
+const fmtSleep = m => `${Math.floor(m/60)}時間${pad(Math.round(m%60))}分`;
+function bodyLine(k){
+  const bits = bodyBits(DB.body[k]);
+  return bits.length ? `<div class="small muted num" style="margin-top:6px">${bits.join(" ・ ")}</div>` : "";
+}
+function bodyWeek(mon){
+  const days = [...Array(7)].map((_,i)=>DB.body[addDays(mon,i)]).filter(Boolean);
+  const avg = f => { const v = days.map(d=>d[f]).filter(x=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; };
+  return {n:days.length, weight:avg("weight"), restingHr:avg("restingHr"), sleepMin:avg("sleepMin"), shortSleep:days.filter(d=>d.sleepMin && d.sleepMin<360).length};
 }
 
 function runCard(id,r){
@@ -196,7 +211,12 @@ function renderLog(){
     <div class="small muted">AIに相談する文章の先頭に入ります。目標や走れる日数が変わったら書き換えてください。</div>
     <div class="field"><label for="profTxt">プロフィール</label><textarea id="profTxt" rows="7">${esc(getProfile())}</textarea></div>
     <button class="btn ghost" id="profSave">保存</button></div></div>`;
-  const backup = prof + `<div class="section"><div class="card"><b>バックアップ</b>
+  const hk = `<div class="section"><div class="card"><b>iPhoneのヘルスケアから取り込む</b>
+    <div class="small muted">ヘルスケアアプリ → 右上の自分のアイコン → 「すべてのヘルスケアデータを書き出す」で作ったファイル（書き出したデータ.zip）を選ぶと、ランの記録・体重・安静時心拍・睡眠を取り込みます。ファイルはこのスマホの中だけで読み、どこにも送りません。</div>
+    <div class="field"><label for="hkSince">取り込む期間</label><select id="hkSince"><option value="30">直近30日</option><option value="90" selected>直近90日</option><option value="365">直近1年</option><option value="0">すべて（時間がかかります）</option></select></div>
+    <label class="btn ghost" for="hkFile" style="text-align:center">ファイルを選んで取り込む<input type="file" id="hkFile" accept=".zip,.xml,application/zip,application/xml,text/xml" hidden></label>
+    ${DB.healthImportedAt?`<div class="small muted">前回の取り込み：${esc(DB.healthImportedAt)}</div>`:""}</div></div>`;
+  const backup = prof + hk + `<div class="section"><div class="card"><b>バックアップ</b>
     <div class="small muted">データはこのスマホの中だけに保存されています。機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
     <div class="btns"><button class="btn ghost" id="exportBtn">データを書き出す</button><label class="btn ghost" for="importFile" style="text-align:center">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div></div></div>
     <div class="section"><div class="card"><b>データの引っ越し（Safari ⇄ ホーム画面のアプリ）</b>
@@ -239,7 +259,7 @@ function weekCard(mon){
       <div class="stat"><b class="num">${st.avgHr?Math.round(st.avgHr):"—"}</b><span>平均心拍</span></div>
       <div class="stat"><b class="num">${st.avgRpe?r1(st.avgRpe):"—"}</b><span>体感強度 平均</span></div>
       <div class="stat"><b class="num">${st.maxFatigue??"—"}</b><span>疲労度 最大</span></div>
-    </div>`;
+    </div>${(()=>{ const b = bodyWeek(mon); const bits = [b.weight!=null?`体重 平均${r1(b.weight)}kg`:"", b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}`;
   let body = "";
   if(w){
     body = `${w.declaration?`<div class="decl">${esc(w.declaration)}</div>`:""}
@@ -873,6 +893,8 @@ ${getProfile()}
 ・距離とペースを同じ週に同時に上げない。ペースを上げるのは、設定より速く楽に走れた回が2〜3回続いたときだけ
 ・イージーは会話できる速さ。イージーなのに心拍や体感強度が高ければ指摘する
 ・手首の光学式心拍は誤作動することがある。明らかにおかしい値は除外して、除外したと書く
+・安静時心拍が普段より5以上高い日や、睡眠が6時間未満の日が続いていれば、疲労のサインとして負荷を上げない理由に使う
+・体重の増減を理由に食事制限や減量を勧めない
 ・指摘は3つまで。数値の根拠をつける
 
 【この週】${md(mon)}〜${md(addDays(mon,6))}${isCur?"（まだ途中）":""}
@@ -885,6 +907,9 @@ ${planList(days)}
 
 【この週のラン】
 ${st.runs.map(runDetail).join("\n\n") || "走っていません"}
+
+【体の記録（ヘルスケアから）】
+${bodyConsult(mon)}
 
 【それより前の4週】
 ${hist}
@@ -909,6 +934,15 @@ ${next[2]} イージー 3km 6:50-7:20 会話できる速さで
 \`\`\``;
 }
 
+function bodyConsult(mon){
+  const days = [...Array(7)].map((_,i)=>addDays(mon,i)).filter(d=>DB.body[d]);
+  if(!days.length) return "記録なし";
+  const lines = days.map(d=>`${md(d)}（${WD[dow(d)]}） ${bodyBits(DB.body[d]).join("／")}`);
+  const prev = [1,2,3,4].map(i=>bodyWeek(addDays(mon,-7*i))).filter(b=>b.n);
+  const avg = f => { const v = prev.map(b=>b[f]).filter(x=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; };
+  const base = [avg("restingHr")!=null?`安静時心拍 ${Math.round(avg("restingHr"))}`:"", avg("sleepMin")!=null?`睡眠 ${fmtSleep(avg("sleepMin"))}`:"", avg("weight")!=null?`体重 ${r1(avg("weight"))}kg`:""].filter(Boolean);
+  return lines.join("\n") + (base.length ? `\n前の4週の平均：${base.join("／")}` : "");
+}
 function openAsk(mon){
   const text = buildConsultText(mon);
   openSheet(`<h3>AIに相談する</h3>
@@ -982,6 +1016,7 @@ function mergeData(d){
   Object.assign(DB.runs, d.runs);
   for(const [k,v] of Object.entries(d.plans)){ const cur = DB.plans[k]; if(!cur || String(v.updatedAt||"") >= String(cur.updatedAt||"")) DB.plans[k] = v; }
   for(const [k,v] of Object.entries(d.weeks||{})){ if(!DB.weeks[k]) DB.weeks[k] = v; }
+  for(const [k,v] of Object.entries(d.body||{})) DB.body[k] = {...(DB.body[k]||{}), ...v};
   if(d.profile && !DB.profile) DB.profile = d.profile;
   persist(); render();
   return Object.keys(DB.runs).length - before;
@@ -989,9 +1024,90 @@ function mergeData(d){
 function importData(file){
   const fr = new FileReader();
   fr.onload = ()=>{ try{ const d = JSON.parse(fr.result); if(!d || typeof d.runs!=="object" || typeof d.plans!=="object") throw 0;
-    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, profile:d.profile||null, createdAt:d.createdAt||jstNowText()}; persist(); render(); toast("データを読み込みました"); }
+    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, profile:d.profile||null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()}; persist(); render(); toast("データを読み込みました"); }
     catch(e){ toast("このファイルは読み込めません"); } };
   fr.readAsText(file);
+}
+
+/* ---------- iPhoneのヘルスケアから取り込む ---------- */
+const startMsOf = startAt => { const m = String(startAt||"").match(/(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/); return m ? Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5]) - 9*3600e3 : null; };
+const FILL = ["startAt","distanceKm","durationSec","paceSec","avgHr","maxHr","calories","cadence"];
+function planHealth(res){
+  const out = {add:[], fill:[], same:0, body:0};
+  const used = new Set();
+  for(const h of res.runs){
+    const date = logicalDateOf(h.startAt);
+    let id = Object.keys(DB.runs).find(i=>DB.runs[i].healthId===h.healthId);
+    if(!id){
+      id = runsOn(date).map(([i])=>i).find(i=>{
+        if(used.has(i) || DB.runs[i].healthId) return false;
+        const r = DB.runs[i], t = startMsOf(r.startAt);
+        if(t!=null) return Math.abs(t - h.startMs) <= 20*60e3;
+        return !r.distanceKm || !h.distanceKm || Math.abs(r.distanceKm - h.distanceKm) <= Math.max(0.3, h.distanceKm*0.15);
+      });
+    }
+    if(id){
+      used.add(id);
+      const r = DB.runs[id];
+      const fields = FILL.filter(f=>(r[f]==null || r[f]==="") && h[f]!=null);
+      if(fields.length || !r.healthId) out.fill.push({id, h, fields}); else out.same++;
+    } else out.add.push({date, h});
+  }
+  for(const [k,v] of Object.entries(res.body)){
+    const cur = DB.body[k] || {};
+    if(Object.entries(v).some(([f,x])=>x!=null && cur[f]!==x)) out.body++;
+  }
+  return out;
+}
+function applyHealth(res, plan){
+  plan.fill.forEach(({id,h,fields})=>{ const r = {...DB.runs[id], healthId:h.healthId}; fields.forEach(f=>r[f]=h[f]); DB.runs[id] = r; });
+  plan.add.forEach(({date,h})=>{
+    DB.runs[`${date.replace(/-/g,"")}-${h.healthId}`] = {
+      date, startAt:h.startAt, distanceKm:h.distanceKm, durationSec:h.durationSec, paceSec:h.paceSec,
+      avgHr:h.avgHr, maxHr:h.maxHr, cadence:h.cadence, strideCm:null, calories:h.calories, splits:[], hrZones:null,
+      type:null, rpe:null, fatigue:null, pain:false, memo:h.indoor?"屋内（トレッドミル）":"", healthId:h.healthId, source:"health", createdAt:jstNowText()
+    };
+  });
+  for(const [k,v] of Object.entries(res.body)){ const c = {}; for(const f in v) if(v[f]!=null) c[f] = v[f]; DB.body[k] = {...(DB.body[k]||{}), ...c}; }
+  DB.healthImportedAt = jstNowText();
+  persist();
+}
+async function healthImport(file, days){
+  const since = days ? addDays(logicalToday(), -days) : null;
+  openSheet(`<h3>ヘルスケアから取り込む</h3>
+    <div class="banner"><span class="spin"></span><span id="hkTxt">ファイルを読んでいます…</span></div>
+    <div class="bar" aria-hidden="true"><i id="hkBar" style="width:0%"></i></div>
+    <div class="small muted">${(file.size/1048576).toFixed(0)}MBのファイルです。大きいと1〜2分かかります。画面を閉じずに待ってください。</div>`);
+  let res;
+  try{
+    res = await HealthImport.readHealthExport(file, {since}, p=>{ const b = $("hkBar"), t = $("hkTxt"); if(b) b.style.width = `${Math.round(p*100)}%`; if(t) t.textContent = `読んでいます ${Math.round(p*100)}%`; });
+  }catch(e){
+    const msg = e && e.message==="nothealth" ? "ヘルスケアの書き出しファイルではないようです。「書き出したデータ.zip」か、その中の「書き出したデータ.xml」を選んでください。"
+      : e && e.message==="load" ? "読み込みに必要な部品を取得できませんでした（初回は通信が必要です）。電波のよいところでもう一度試してください。"
+      : e && e.message==="noxml" ? "zipの中にヘルスケアのデータが見つかりませんでした。"
+      : "ファイルを読めませんでした。ファイルアプリでzipをタップして解凍し、中の「書き出したデータ.xml」を選ぶと読めることがあります。";
+    openSheet(`<h3>ヘルスケアから取り込む</h3><div class="note bad">${msg}</div><button class="btn ghost" onclick="closeSheet()">閉じる</button>`);
+    return;
+  }
+  const plan = planHealth(res);
+  const row = (date,h,extra) => `<div class="prop"><b class="num">${mdw(date)}</b><div><div class="num">${h.distanceKm!=null?r1(h.distanceKm)+"km":"—"} ・ ${fmtDur(h.durationSec)} ・ ${fmtPace(h.paceSec)}/km${h.avgHr?` ・ ${h.avgHr}bpm`:""}</div><div class="small muted">${esc(h.startAt.slice(11))} スタート${extra?" ・ "+extra:""}</div></div></div>`;
+  const FN = {startAt:"開始時刻",distanceKm:"距離",durationSec:"時間",paceSec:"ペース",avgHr:"平均心拍",maxHr:"最大心拍",calories:"kcal",cadence:"ケイデンス"};
+  const nothing = !plan.add.length && !plan.fill.length && !plan.body;
+  openSheet(`<h3>取り込む内容の確認</h3>
+    <div class="small muted">${since?`${md(since)}以降`:"すべての期間"}のデータを読みました。</div>
+    ${nothing?`<div class="note ok">新しく取り込むデータはありませんでした。${plan.same?`ラン${plan.same}件は取り込み済みです。`:""}${!res.runs.length?"この期間にランニングのワークアウトはありませんでした。":""}</div>`:""}
+    ${plan.add.length?`<div><div class="flabel">新しく追加するラン（${plan.add.length}件）</div>${plan.add.slice(-5).reverse().map(({date,h})=>row(date,h,h.indoor?"屋内":"")).join("")}${plan.add.length>5?`<div class="small muted">ほか${plan.add.length-5}件（${mdw(plan.add[0].date)}〜）</div>`:""}</div>`:""}
+    ${plan.fill.length?`<div><div class="flabel">今の記録の空欄を埋めるラン（${plan.fill.length}件）</div><div class="small muted">入力済みの値は変えません。</div>${plan.fill.map(({id,h,fields})=>row(DB.runs[id].date,h,fields.length?fields.map(f=>FN[f]).join("・")+"を追加":"ヘルスケアの記録と対応づけ")).join("")}</div>`:""}
+    ${plan.body?`<div class="note ok small">体重・安静時心拍・睡眠：${plan.body}日分を更新します。</div>`:""}
+    ${plan.add.length?`<div class="small muted">追加したランの体感強度と疲労度は、記録をタップして入れてください。</div>`:""}
+    <div class="btns">${nothing?"":`<button class="btn primary" id="hkApply">取り込む</button>`}<button class="btn ghost" id="hkCancel">${nothing?"閉じる":"やめる"}</button></div>`, ()=>{
+    $("hkCancel").onclick = closeSheet;
+    const ap = $("hkApply");
+    if(ap) ap.onclick = ()=>{
+      applyHealth(res, plan); closeSheet(); render();
+      toast(storageOK ? `取り込みました（ラン追加${plan.add.length}・更新${plan.fill.length}・体の記録${plan.body}日）` : "この端末に保存できませんでした");
+    };
+  });
 }
 
 /* ---------- events ---------- */
@@ -1015,7 +1131,10 @@ document.addEventListener("click", e=>{
   if(t.dataset.paste){ openPaste(t.dataset.paste); return; }
   if(t.dataset.gotoWeeks){ S.tab="weeks"; render(); window.scrollTo(0,0); return; }
 });
-document.addEventListener("change", e=>{ if(e.target.id==="importFile" && e.target.files[0]) importData(e.target.files[0]); });
+document.addEventListener("change", e=>{
+  if(e.target.id==="importFile" && e.target.files[0]) importData(e.target.files[0]);
+  if(e.target.id==="hkFile" && e.target.files[0]){ const f = e.target.files[0]; e.target.value = ""; healthImport(f, +$("hkSince").value); }
+});
 $("fab").onclick = ()=>openNewRun(S.tab==="cal"?S.sel:logicalToday());
 $("prev").onclick = ()=>{ S.view.m--; if(S.view.m<0){S.view.m=11;S.view.y--;} render(); };
 $("next").onclick = ()=>{ S.view.m++; if(S.view.m>11){S.view.m=0;S.view.y++;} render(); };
@@ -1044,4 +1163,4 @@ document.addEventListener("visibilitychange", ()=>{ if(!document.hidden){ maybeA
 maybeAuto();
 render();
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
-if(typeof module!=="undefined") module.exports = {parseMiFitness, analyzeWeek, buildWeek, logicalDateOf, buildConsultText, parsePlanBlock};
+if(typeof module!=="undefined") module.exports = {parseMiFitness, analyzeWeek, buildWeek, logicalDateOf, buildConsultText, parsePlanBlock, planHealth, applyHealth};
