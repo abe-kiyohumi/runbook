@@ -130,7 +130,7 @@ test("読み取った文字（アプリでコピーしたもの）から、読�
   const raw = `=== 画像1 ===\n${SYN}\n=== 画像2 ===\nkm毎のペース\n\n--- km毎のバー ---\n6'45"\n6'38"\n6'41"\n6'36"\n6'40"\n6'40"\n`;
   const r = ocr.parseRawText(raw);
   assert.equal(r.distanceKm, 5.02);
-  assert.deepEqual(r.splits, EXPECTED.splits);
+  assert.deepEqual(r.splits, EXPECTED.splits.slice(0, 5)); // 6本目は最後の0.02kmの区間なので入れない
 });
 test("区切りのない文字は1枚分として読む", () => {
   assert.equal(ocr.parseRawText(SYN).durationSec, 2010);
@@ -288,5 +288,17 @@ test("小計で補う：計算した値がペースとしてありえなけれ�
 test("読み取った文字から：読めなかったバーも位置を保ち、小計で埋める（先頭のバー以外の帯は除く）", () => {
   const raw = `=== 画像1 ===\n${SYN}\n5 km | 時間: 00:33:20\n--- km毎のバー ---\nnTonRn\n6'45"\n6'38"\n5"x"\n6'36"\n6'40"\n6'40"\n`;
   const r = ocr.parseRawText(raw);
-  assert.deepEqual(r.splits, [405, 398, 401, 396, 400, 400]); // 3本目（401）を小計 2000秒 から計算
+  assert.deepEqual(r.splits, [405, 398, 401, 396, 400]); // 3本目（401）を小計 2000秒 から計算。6本目は端数の区間なので除く
+});
+
+/* ---------- 端数の区間・バーの読み違い（値はすべて架空） ---------- */
+test("最後の1km未満の区間のバーは、km毎のペースに入れない", () => {
+  assert.deepEqual(ocr.trimPartial([340, 316, 315, 329, 318, 304], 5.04), [340, 316, 315, 329, 318]);
+  assert.deepEqual(ocr.trimPartial([340, 316, 315, 329, 318, 304], 5.97), [340, 316, 315, 329, 318, 304]); // 0.05km未満の不足は1kmとみなす
+  assert.deepEqual(ocr.trimPartial([340, 316, 315], 5.04), [340, 316, 315]); // 足りないときはそのまま
+  assert.deepEqual(ocr.mergeOcr([{distanceKm: 5.04, _barSplits: [340, 316, 315, 329, 318, 304]}]).splits, [340, 316, 315, 329, 318]);
+});
+test("バー：「7」が「/」に化けても読む", () => {
+  assert.equal(ocr.barPace(`5.0/"`), 307);
+  assert.equal(ocr.barPace(`6'1/"`), 377);
 });
