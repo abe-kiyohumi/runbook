@@ -5,7 +5,8 @@
 const isNum = v => typeof v === "number" && isFinite(v);
 const pad = n => String(n).padStart(2,"0");
 const escX = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const fmtPace = s => isNum(s) ? `${Math.floor(s/60)}'${pad(Math.round(s%60))}"` : "—";
+// 先に全体を丸めてから分・秒に分ける（359.6秒を 5'60" にしない）
+const fmtPace = s => { if(!isNum(s)) return "—"; const t = Math.round(s); return `${Math.floor(t/60)}'${pad(t%60)}"`; };
 
 /* ---------- 六角形グラフ ---------- */
 // def：記録が少ないうちに使う仮の目盛り（最大値）。step：目盛りを決めるときの刻み
@@ -84,7 +85,7 @@ function radarBlock(series, scale){
   const rows = AXES.map(a=>`<tr><td>${escX(a.label)}</td>${series.map(se=>{ const v = se.run[a.key]; const st = se.run[a.key==="trainingEffect"?"trainingEffectStatus":a.key==="trainingEffectAnaerobic"?"trainingEffectAnaerobicStatus":a.key==="vo2max"?"vo2maxLevel":a.key==="trainingLoad"?"trainingLoadLevel":""]; return `<td class="num">${isNum(v) ? escX(a.fmt(v)) + (st?`<small class="muted">（${escX(st)}）</small>`:"") : `<span class="muted">記録なし</span>`}</td>`; }).join("")}<td class="num muted">${escX(a.fmt(scale.max[a.key]).replace(/^\+/,""))}</td></tr>`).join("");
   const anyNeg = series.some(se=>isNum(se.run.vitality) && se.run.vitality < 0);
   const notes = [
-    scale.provisional ? `目盛りは仮の値です（六角形の項目がある記録が${PROVISIONAL_N}回分になるまで）。それ以降は、あなたの記録の最大値に合わせて自動で変わります。` : `目盛りは、あなたの記録の最大値に合わせています（${scale.n}回分）。`,
+    scale.provisional ? `目盛りは仮の値です（六角形の項目がある記録が${PROVISIONAL_N}回分までは仮の値）。${PROVISIONAL_N+1}回分からは、あなたの記録の最大値に合わせて自動で変わります。` : `目盛りは、あなたの記録の最大値に合わせています（${scale.n}回分）。`,
     "回復は「大きいほど回復に時間がかかる」という意味です。大きいほど良い、ではありません。",
     anyNeg ? "活力スコアがマイナスの回は、グラフでは中心に置いています（値は表のとおり）。" : "",
   ].filter(Boolean);

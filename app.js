@@ -37,8 +37,9 @@ function logicalDateOf(start){
 const md = k => { const d = fromKey(k); return `${d.getUTCMonth()+1}/${d.getUTCDate()}`; };
 const WD = ["月","火","水","木","金","土","日"];
 const mdw = k => `${md(k)}(${WD[dow(k)]})`;
-const fmtPace = s => s ? `${Math.floor(s/60)}'${pad(Math.round(s%60))}"` : "—";
-const paceTxt = s => `${Math.floor(s/60)}:${pad(Math.round(s%60))}`;
+// 先に全体を丸めてから分・秒に分ける（359.6秒を 5'60" にしない）
+const fmtPace = s => { if(!s) return "—"; const t = Math.round(s); return `${Math.floor(t/60)}'${pad(t%60)}"`; };
+const paceTxt = s => { const t = Math.round(s); return `${Math.floor(t/60)}:${pad(t%60)}`; };
 const fmtDur = s => { if(!s) return "—"; s=Math.round(s); const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60; return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
 const parseDur = t => { if(t==null||t==="") return null; const p = String(t).trim().split(/[:'"’”]+/).filter(Boolean).map(Number); if(p.some(isNaN)) return null; return p.length===3 ? p[0]*3600+p[1]*60+p[2] : p.length===2 ? p[0]*60+p[1] : p[0]*60; };
 const num = v => { if(v===""||v==null) return null; const n = Number(v); return isFinite(n) ? n : null; };

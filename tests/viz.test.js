@@ -128,3 +128,9 @@ test("比較の横棒：ペースは速さで棒の長さを決め、「棒が�
   assert.equal(w[1], 100);
   assert.match(html, /棒が長いほど速い/);
 });
+test("ペースの表示：59.5秒以上の端数は次の分に繰り上げる（5'60\" にしない）", () => {
+  assert.equal(viz.fmtPace(359.6), `6'00"`);
+  assert.equal(viz.fmtPace(359.4), `5'59"`);
+  assert.equal(viz.fmtPace(300), `5'00"`);
+  assert.equal(viz.fmtPace(null), "—");
+});
