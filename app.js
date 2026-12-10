@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.12";
+const APP_VERSION = "2.13";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -1091,7 +1091,9 @@ async function healthImport(file, days){
 }
 
 /* ---------- events ---------- */
+let swiped = 0; // スワイプ直後の「押した」扱いを無視する（日付が選ばれてしまわないように）
 document.addEventListener("click", e=>{
+  if(Date.now() - swiped < 400 && e.target.closest && e.target.closest(".cal")){ e.preventDefault(); return; }
   if(e.target.id==="exportBtn"){ exportData(); return; }
   if(e.target.id==="syncSave"){
     const err = RunSync.configure($("syncRepo").value, $("syncToken").value);
@@ -1157,8 +1159,31 @@ const onScroll = () => { toTop.hidden = window.scrollY < 600 || !!S.cmp; };
 window.addEventListener("scroll", onScroll, {passive:true});
 toTop.onclick = () => window.scrollTo({top:0, behavior:"smooth"});
 $("fab").onclick = ()=>openNewRun(S.tab==="cal"?S.sel:logicalToday());
-$("prev").onclick = ()=>{ S.view.m--; if(S.view.m<0){S.view.m=11;S.view.y--;} render(); };
-$("next").onclick = ()=>{ S.view.m++; if(S.view.m>11){S.view.m=0;S.view.y++;} render(); };
+// 月を移す。dir：-1 で前の月、+1 で次の月。スワイプのときは、動いた向きから新しい月がすべり込むように見せる
+function goMonth(dir, slide){
+  S.view.m += dir; if(S.view.m<0){S.view.m=11;S.view.y--;} if(S.view.m>11){S.view.m=0;S.view.y++;}
+  render();
+  const cal = document.querySelector(".cal");
+  if(slide && cal && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)){ cal.classList.add(dir>0?"slide-next":"slide-prev"); }
+}
+$("prev").onclick = ()=>goMonth(-1);
+$("next").onclick = ()=>goMonth(1);
+/* カレンダーを左右にスワイプして月を移す（月のマス目の上から始めたときだけ。縦のスクロールとは、横の動きが縦の1.5倍以上あるかで見分ける） */
+{
+  let sx = null, sy = 0, st = 0;
+  $("main").addEventListener("touchstart", e=>{
+    if(S.tab!=="cal" || e.touches.length!==1 || !e.target.closest(".cal")){ sx = null; return; }
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+  }, {passive:true});
+  $("main").addEventListener("touchend", e=>{
+    if(sx==null) return;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy; sx = null;
+    if(Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy)*1.5 && Date.now()-st < 800){
+      swiped = Date.now();
+      goMonth(dx < 0 ? 1 : -1, true);   // 左へスワイプ → 次の月、右へ → 前の月
+    }
+  }, {passive:true});
+}
 $("todayBtn").onclick = ()=>{ const t = fromKey(logicalToday()); S.view={y:t.getUTCFullYear(),m:t.getUTCMonth()}; S.sel=logicalToday(); render(); };
 document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeSheet(); });
 /* 起動時・画面に戻ったときは、先にほかの端末の変更を取り込んでから週のまとめを作る（同じ週のまとめを二重に作らないため） */
