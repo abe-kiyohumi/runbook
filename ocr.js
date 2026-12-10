@@ -107,7 +107,7 @@ function findCard(bmp, scale, W, H, pg){
 function barPace(t){
   t = String(t||"").replace(/\//g, "7");   // 「7」を「/」と読み違えることがある
   const ok = (m,x) => (+x<60 && m*60 + +x >= 150 && m*60 + +x <= 900) ? m*60 + +x : null;
-  const e = t.match(/(\d{1,2})['’:](\d{2})/); if(e){ const v = ok(+e[1], e[2]); if(v) return v; }
+  const e = t.match(/(\d{1,2})['’:](\d{2})/); if(e){ const v = ok(+e[1], e[2]) || (e[2][0]==="6" && ok(+e[1], "5"+e[2][1])); if(v) return v; } // 「5'65"」は 5 を 6 と読み違えたものとみる
   const d = (t.match(/\d+/g)||[]).join("").slice(0,5);
   if(d.length===3) return ok(+d[0], d.slice(1,3));
   if(d.length===4) return (/[17]/.test(d[1]) && ok(+d[0], d.slice(2,4))) || ok(+d.slice(0,2), d.slice(2,4));
@@ -518,7 +518,14 @@ function parseLayout(words, W){
     const m = L.c.match(/(20[2-3]\d)[\/.\-年](1[0-2]|0?[1-9])[\/.\-月](3[01]|[12]\d|0?[1-9])日?(?:([01]?\d|2[0-3])[:;.]([0-5]\d))?/);
     if(!m) continue;
     const d = `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
-    if(m[4]!=null) out.startAt = `${d} ${pad(m[4])}:${m[5]}`; else out.startDate = d;
+    if(m[4]!=null) out.startAt = `${d} ${pad(m[4])}:${m[5]}`;
+    else {
+      // 「:」が消えて「148」のようになった時刻（日付の次の語が数字3〜4桁）は 1:48 と読む
+      const di = L.ws.findIndex(w=>/20[2-3]\d[\/.\-年]/.test(compact(w.t)));
+      const nx = di>=0 && L.ws[di+1] ? compact(L.ws[di+1].t) : "";
+      const t = nx.match(/^(\d{1,2})(\d{2})$/);
+      if(t && +t[1]<24 && +t[2]<60) out.startAt = `${d} ${pad(t[1])}:${t[2]}`; else out.startDate = d;
+    }
     break;
   }
   // 心拍ゾーン：「ウォームアップ」の行から、時間が1つだけある行を5つ

@@ -302,3 +302,7 @@ test("バー：「7」が「/」に化けても読む", () => {
   assert.equal(ocr.barPace(`5.0/"`), 307);
   assert.equal(ocr.barPace(`6'1/"`), 377);
 });
+test("バー：秒の十の位の「6」は「5」の読み違いとみる（5'65\" → 5'55\"）", () => {
+  assert.equal(ocr.barPace(`5'65"`), 355);
+  assert.equal(ocr.barPace(`5'44"`), 344);
+});
