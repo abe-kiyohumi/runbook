@@ -60,6 +60,14 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .month small{font-size:13px;color:var(--muted);font-weight:500}
 .iconbtn{width:38px;height:38px;border-radius:50%;border:0;background:transparent;display:grid;place-items:center;color:var(--ink)}
 .iconbtn:active{background:var(--surface-2)}
+.ver{font-size:11px;color:var(--muted);font-weight:700}
+.ver[hidden]{display:none}
+.totop{position:fixed;z-index:26;left:calc(18px + env(safe-area-inset-left,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--ink);display:grid;place-items:center;box-shadow:0 4px 12px rgba(0,0,0,.12)}
+.totop[hidden]{display:none}
+.foldbtn{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;cursor:pointer}
+.foldbtn .chev{color:var(--muted);font-size:13px;width:12px}
+.foldbtn .pill{margin-left:auto}
+.card.folded{gap:4px}
 .todaybtn{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700}
 .dow{max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(7,1fr);font-size:11px;font-weight:700;color:var(--muted);text-align:center;padding:4px max(16px,env(safe-area-inset-right,0px)) 6px max(16px,env(safe-area-inset-left,0px))}
 .dow span:nth-child(6){color:var(--sat)} .dow span:nth-child(7){color:var(--sun)}
@@ -177,6 +185,7 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
   <div class="top-in">
     <button class="iconbtn" id="prev" aria-label="前の月"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
     <div class="month" id="monthLabel">—</div>
+    <span class="ver num" id="verLabel"></span>
     <button class="todaybtn" id="todayBtn">今日</button>
     <button class="iconbtn" id="next" aria-label="次の月"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
@@ -186,6 +195,7 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
 
 <main class="wrap" id="main"></main>
 
+<button class="totop" id="toTop" aria-label="いちばん上へ" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14l6-6 6 6"/></svg></button>
 <button class="fab" id="fab" aria-label="ランを記録"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
 
 <nav class="tabs" role="tablist">
