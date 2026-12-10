@@ -178,6 +178,20 @@ test("チェック：km毎のペースの合計が運動時間と合わないと
   assert.deepEqual(flagged({...EXPECTED, splits: [405, 398, 401, 396, 500, 400]}), ["durationSec","splits"]); // 1本を100秒誤読
   assert.deepEqual(flagged({...EXPECTED, splits: [405, 398, 401, 396, 400]}), []); // 端数の1本がなくても合計は確認できる
 });
+test("チェック：メッセージのペースは先に丸めるので 5'60\" にならない", () => {
+  const msg = ocr.checkRun({distanceKm: 5, durationSec: 1798, paceSec: 400}).issues[0].msg; // 1798÷5 = 359.6秒
+  assert.ok(msg.includes(`6'00"`), msg);
+  assert.ok(!msg.includes(`'60"`), msg);
+});
+test("読み取り：失敗したとき、前回の読み取った文字を残さない", async () => {
+  ocr.lastText = "前回の文字"; ocr.lastResults = [{}];
+  const saved = globalThis.Tesseract;
+  globalThis.Tesseract = {createWorker: async () => { throw new Error("通信なし"); }};
+  try{ await assert.rejects(ocr.ocrScreenshots([{}])); }
+  finally{ if(saved===undefined) delete globalThis.Tesseract; else globalThis.Tesseract = saved; }
+  assert.equal(ocr.lastText, "");
+  assert.deepEqual(ocr.lastResults, []);
+});
 test("チェック：開始時刻を運動時間と取り違えたときは要確認になる", () => {
   const r = parse(variant("2026/10/31 23:22", "2026/10/31 23:22:05"));
   assert.ok(flagged(r).includes("durationSec"));

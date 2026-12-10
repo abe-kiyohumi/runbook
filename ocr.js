@@ -111,6 +111,8 @@ async function ocrOne(worker, file, setDone, opts){
 // opts は測定用（言語・ページ分割モードの切り替え）。省略時は今までと同じ設定
 async function ocrScreenshots(files, onProgress, opts){
   const o = {...DEFAULTS, ...(opts||{})};
+  // 前回の結果を残さない（今回失敗したときに、前回の文字を今回のものとして見せないため）
+  api.lastText = ""; api.lastResults = [];
   await loadTesseract();
   let unitsDone = 0, unitsAll = 1, fileIdx = 0;
   const progress = onProgress || (()=>{});
@@ -254,7 +256,7 @@ function checkRun(r){
   const issues = [];
   const add = (fields, msg) => issues.push({fields, msg});
   const n = v => typeof v === "number" && isFinite(v);
-  const mmss = s => `${Math.floor(s/60)}'${pad(Math.round(s%60))}"`;
+  const mmss = s => { const t = Math.round(s); return `${Math.floor(t/60)}'${pad(t%60)}"`; }; // 先に丸める（5'60" にしない）
   const dist = n(r.distanceKm) && r.distanceKm > 0 ? r.distanceKm : null;
   const dur = n(r.durationSec) && r.durationSec > 0 ? r.durationSec : null;
   // 1. ペース ≒ 時間 ÷ 距離（差が3秒/km超、または1%超）

@@ -472,6 +472,8 @@ function openRunForm(r, existingId){
 
 /* 読み取った値どうしの食い違いを、保存前の画面で「要確認」として見せる（値は勝手に直さない） */
 const CHK_INPUT = {distanceKm:"fDist", durationSec:"fDur", paceSec:"fPace", avgHr:"fHr", maxHr:"fMax", cadence:"fCad", strideCm:"fStr", splits:"fSplits"};
+// この画面に入力欄がない項目。読み違いなら、記録しないことを選べるようにする
+const CHK_LOCKED = {hrZones:"心拍ゾーン", steps:"歩数", maxCadence:"最大ケイデンス"};
 function bindRunCheck(sh, r){
   const run = ()=>{
     const dist = num($("fDist").value), dur = parseDur($("fDur").value);
@@ -484,10 +486,16 @@ function bindRunCheck(sh, r){
     const res = RunOcr.checkRun(cur);
     Object.entries(CHK_INPUT).forEach(([f,id])=>{ const el = $(id); if(el) el.closest(".field").classList.toggle("chk", !!res.fields[f]); });
     const box = $("fChk");
+    const locked = Object.keys(CHK_LOCKED).filter(f=>res.fields[f] && cur[f]!=null);
     box.hidden = !res.issues.length;
-    box.innerHTML = res.issues.length ? `<b>要確認</b>（スクショと見比べてください）<ul class="clean">${res.issues.map(i=>`<li>${esc(i.msg)}</li>`).join("")}</ul>` : "";
+    box.innerHTML = res.issues.length ? `<b>要確認</b>（スクショと見比べてください）<ul class="clean">${res.issues.map(i=>`<li>${esc(i.msg)}</li>`).join("")}</ul>`
+      + (locked.length ? `<div class="small" style="margin-top:6px">${locked.map(f=>CHK_LOCKED[f]).join("・")}はこの画面では直せません。スクショと違っていたら、記録しないこともできます。</div><div class="btns">${locked.map(f=>`<button type="button" class="btn ghost" data-drop="${f}">${CHK_LOCKED[f]}を記録しない</button>`).join("")}</div>` : "") : "";
   };
   sh.addEventListener("input", e=>{ if(e.target.matches("input")) run(); });
+  $("fChk").addEventListener("click", e=>{
+    const f = e.target.dataset && e.target.dataset.drop;
+    if(f && CHK_LOCKED[f]){ r[f] = null; run(); toast(`${CHK_LOCKED[f]}は記録しません`); }
+  });
   run();
 }
 
