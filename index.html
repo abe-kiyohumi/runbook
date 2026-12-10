@@ -137,6 +137,8 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
 .sheet h3{font-family:var(--f-display);font-size:19px;margin:0}
 .field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .field label,.flabel{font-size:12px;font-weight:700;color:var(--muted)}
+.field.chk input{border-color:var(--warn);background:var(--warn-soft)}
+.field.chk label::after{content:"要確認";display:inline-block;white-space:nowrap;margin-left:6px;font-size:10px;font-weight:700;color:var(--warn);background:var(--warn-soft);border-radius:999px;padding:0 6px}
 .field input,.field textarea,.field select{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:9px 11px;min-width:0;width:100%;box-sizing:border-box}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .scale{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px}
@@ -193,6 +195,7 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
 <div class="ptr" id="ptr" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></div>
 
 <script src="health.js"></script>
+<script src="ocr.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

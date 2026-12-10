@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.3";
+const APP_VERSION = "2.4";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -379,221 +379,6 @@ function bindFeel(sh, r){
   return st;
 }
 
-/* ---------- screenshot reading (on-device OCR) ---------- */
-let tessLoad = null;
-function loadTesseract(){
-  if(window.Tesseract) return Promise.resolve();
-  if(!tessLoad) tessLoad = new Promise((res,rej)=>{ const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"; s.onload = res; s.onerror = ()=>{ tessLoad = null; rej(new Error("load")); }; document.head.appendChild(s); });
-  return tessLoad;
-}
-async function prepImage(file){
-  const bmp = await createImageBitmap(file);
-  const scale = bmp.width < 1000 ? 1100/bmp.width : (bmp.width > 1400 ? 1300/bmp.width : 1);
-  const W = Math.round(bmp.width*scale), H = Math.round(bmp.height*scale);
-  // 縦に長い画像はカードの間の余白で区切って分割する（iPhoneのキャンバス上限と読み取り精度のため）
-  const probe = document.createElement("canvas"); probe.width = W; probe.height = 1;
-  const pg = probe.getContext("2d", {willReadFrequently:true});
-  const rowBlank = y => { if(y<=0||y>=H) return false; pg.clearRect(0,0,W,1); pg.drawImage(bmp, 0, y/scale, bmp.width, Math.max(1,1/scale), 0, 0, W, 1); const d = pg.getImageData(0,0,W,1).data; let mn=255, mx=0; for(let x=0;x<d.length;x+=16){ const v=(d[x]+d[x+1]+d[x+2])/3; if(v<mn)mn=v; if(v>mx)mx=v; } return mx-mn < 14; };
-  const piece = 2400, cuts = [0];
-  while(H - cuts[cuts.length-1] > piece*1.3){
-    const target = cuts[cuts.length-1] + piece; let cut = target;
-    for(let o=0;o<600;o+=3){ if(rowBlank(target+o)){ cut = target+o; break; } if(rowBlank(target-o)){ cut = target-o; break; } }
-    cuts.push(cut);
-  }
-  cuts.push(H);
-  const pieces = [], bars = [];
-  for(let i=0;i<cuts.length-1;i++){
-    const c = document.createElement("canvas"); c.width = W; c.height = cuts[i+1]-cuts[i];
-    const g = c.getContext("2d", {willReadFrequently:true}); g.fillStyle = "#fff"; g.fillRect(0,0,W,c.height);
-    g.drawImage(bmp, 0, cuts[i]/scale, bmp.width, c.height/scale, 0, 0, W, c.height);
-    const img = g.getImageData(0,0,W,c.height), d = img.data, Hc = c.height;
-    // 行ごとに、色の付いた横長の帯（km毎ペースの緑のバー）があるかを調べる
-    const info = new Array(Hc);
-    for(let y=0;y<Hc;y++){
-      const row = y*W*4; let b0=-1, b1=-1, run0=-1, last=-99, sum=0, n=0;
-      for(let x=0;x<W;x++){
-        const k=row+x*4, mx=Math.max(d[k],d[k+1],d[k+2]), mn=Math.min(d[k],d[k+1],d[k+2]);
-        if(mx-mn>60){ if(run0<0 || x-last>40) run0=x; last=x; if(last-run0 > b1-b0){ b0=run0; b1=last; } sum += d[k]*0.299+d[k+1]*0.587+d[k+2]*0.114; n++; }
-      }
-      info[y] = (b1-b0 > W*0.3) ? {b0, b1, th:(sum/n+255)/2} : null;
-    }
-    // 連続した帯の行をまとめ、バーらしい高さのものだけ切り出す（グラフの塗りつぶしのような背の高いものは除く）
-    for(let y=0;y<Hc;){
-      if(!info[y]){ y++; continue; }
-      let y2 = y; while(y2+1<Hc && info[y2+1]) y2++;
-      const h = y2-y+1;
-      if(h >= W*0.022 && h <= W*0.16){
-        const x0 = Math.min(...info.slice(y,y2+1).map(o=>o.b0)), th = info[Math.floor((y+y2)/2)].th;
-        const cw = Math.round(W*0.32), S = 3;
-        const bc = document.createElement("canvas"); bc.width = cw*S; bc.height = h*S + 40;
-        const bg = bc.getContext("2d"); bg.fillStyle="#fff"; bg.fillRect(0,0,bc.width,bc.height);
-        const bi = bg.createImageData(cw, h), bd = bi.data;
-        for(let yy=0; yy<h; yy++) for(let xx=0; xx<cw; xx++){
-          const sk = ((y+yy)*W + Math.min(W-1, x0+xx))*4, tk = (yy*cw+xx)*4;
-          const lum = d[sk]*0.299+d[sk+1]*0.587+d[sk+2]*0.114;
-          const v = lum > th ? 0 : 255; bd[tk]=bd[tk+1]=bd[tk+2]=v; bd[tk+3]=255;
-        }
-        const tmp = document.createElement("canvas"); tmp.width=cw; tmp.height=h; tmp.getContext("2d").putImageData(bi,0,0);
-        bg.imageSmoothingEnabled = true; bg.drawImage(tmp, 0, 20, cw*S, h*S);
-        bars.push(bc);
-      }
-      y = y2+1;
-    }
-    // 本文はふつうの白黒で読む
-    for(let k=0;k<d.length;k+=4){ const v = d[k]*0.299+d[k+1]*0.587+d[k+2]*0.114; d[k]=d[k+1]=d[k+2]=v; }
-    g.putImageData(img,0,0);
-    pieces.push(c);
-  }
-  return {pieces, bars};
-}
-let lastOcrText = "";
-// バーの文字（例 5'28"）を秒に。「'」が「1」や「7」と読まれることがあるので補正する
-function barPace(t){
-  const ok = (m,x) => (+x<60 && m*60 + +x >= 150 && m*60 + +x <= 900) ? m*60 + +x : null;
-  const e = t.match(/(\d{1,2})['’:](\d{2})/); if(e){ const v = ok(+e[1], e[2]); if(v) return v; }
-  const d = (t.match(/\d+/g)||[]).join("").slice(0,5);
-  if(d.length===3) return ok(+d[0], d.slice(1,3));
-  if(d.length===4) return (/[17]/.test(d[1]) && ok(+d[0], d.slice(2,4))) || ok(+d.slice(0,2), d.slice(2,4));
-  if(d.length===5) return ok(+d.slice(0,2), d.slice(3,5)) || ok(+d[0], d.slice(2,4));
-  return null;
-}
-async function ocrOne(worker, file, setDone){
-  const {pieces, bars} = await prepImage(file);
-  setDone(pieces.length + (bars.length ? 1 : 0));
-  await worker.setParameters({tessedit_pageseg_mode: "3"});
-  let text = "";
-  for(const c of pieces){ const { data } = await worker.recognize(c); text += data.text + "\n"; setDone(); }
-  const out = parseMiFitness(text);
-  // km毎ペース：バーの中の文字を1本ずつ読む
-  let barText = "";
-  if(bars.length){
-    await worker.setParameters({tessedit_pageseg_mode: "7"});
-    const sp = [];
-    for(const bc of bars){
-      const { data } = await worker.recognize(bc); const t = normalizeOcr(data.text).replace(/\s+/g,"");
-      barText += t + "\n";
-      const v = barPace(t); if(v) sp.push(v);
-    }
-    if(sp.length>=2) out._barSplits = sp;
-    setDone();
-  }
-  return {out, text: text + (barText ? "\n--- km毎のバー ---\n" + barText : "")};
-}
-// 複数の画像（全体のスクショ＋拡大したスクショ）を読み、項目ごとにまとめる
-async function ocrScreenshots(files, onProgress){
-  await loadTesseract();
-  let unitsDone = 0, unitsAll = 1, fileIdx = 0;
-  const worker = await Tesseract.createWorker(["jpn","eng"], 1, {logger: m => { if(m.status==="recognizing text") onProgress(fileIdx, Math.round((unitsDone + m.progress)/unitsAll*100)); }});
-  const results = [];
-  try{
-    for(fileIdx=0; fileIdx<files.length; fileIdx++){
-      unitsDone = 0; unitsAll = 1;
-      results.push(await ocrOne(worker, files[fileIdx], n => { if(n!=null){ unitsAll = n; } else unitsDone++; }));
-    }
-  } finally { worker.terminate(); }
-  lastOcrText = results.map((r,i)=>`=== 画像${i+1} ===\n${r.text}`).join("\n");
-  // いちばん多く読めた画像を基準にし、足りない項目をほかの画像で埋める
-  const count = o => Object.keys(o).filter(k=>!k.startsWith("_")).length;
-  const order = results.map(r=>r.out).sort((a,b)=>count(b)-count(a));
-  const merged = {};
-  for(const o of order) for(const [k,v] of Object.entries(o)) if(!k.startsWith("_") && k!=="splits" && v!=null && merged[k]==null) merged[k] = v;
-  // km毎ペースは、いちばん本数の多いもの（距離から見てありえる本数まで）
-  const maxN = merged.distanceKm ? Math.ceil(merged.distanceKm)+1 : 99;
-  const cands = order.flatMap(o=>[o._barSplits, o.splits]).filter(x=>x && x.length>=2 && x.length<=maxN);
-  if(cands.length) merged.splits = cands.sort((a,b)=>b.length-a.length)[0];
-  if(merged.distanceKm==null && merged.durationSec && merged.paceSec) merged.distanceKm = Math.round(merged.durationSec/merged.paceSec*100)/100;
-  return merged;
-}
-function normalizeOcr(t){
-  const circ="⓪①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
-  t=t.replace(/[⓪①-⑳]/g,c=>String(circ.indexOf(c)));
-  t=t.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
-  t=t.replace(/[：]/g,":").replace(/[．。・]/g,".").replace(/[’′‘`´°]/g,"'").replace(/[”″“]/g,'"');
-  // digits split by single spaces inside numbers like "1 6 4" are rare; join digit-space-digit only when both sides are single digits
-  return t;
-}
-function parseMiFitness(raw){
-  const lines=normalizeOcr(raw).split(/\n/).map(l=>l.trim()).filter(Boolean);
-  const C=lines.map(l=>l.replace(/\s+/g,""));
-  const out={};
-  const ints=l=>(l.match(/\d+/g)||[]).map(Number);
-  const T=/(\d{1,2})\s*[:.]\s*(\d{2})\s*[:.]\s*(\d{2})/;
-  const P=/(\d{1,2})\s*'\s*(\d{2})\s*"?/;
-  const sec=m=>+m[1]*3600+ +m[2]*60+ +m[3];
-  // date & start
-  for(const l of [...lines, ...C]){ const m = l.match(/(20[2-3]\d)\s*[\/.\-年1l|]\s*(1[0-2]|0?[1-9])\s*[\/.\-月1l|]\s*(3[01]|[12]\d|0?[1-9])\s*日?\s*([01]?\d|2[0-3])\s*[:;.]\s*([0-5]\d)/); if(m){ out.startAt=`${m[1]}-${pad(m[2])}-${pad(m[3])} ${pad(m[4])}:${m[5]}`; break; } }
-  // workout time = first h:mm:ss
-  let di=lines.findIndex(l=>T.test(l));
-  if(di>=0){
-    const m=lines[di].match(T); out.durationSec=sec(m);
-    const after=ints(lines[di].slice(lines[di].indexOf(m[0])+m[0].length)).filter(n=>n>=20&&n<=3000);
-    if(after.length) out.calories=after[0];
-    // distance: look upward for d.dd (or ddd followed by km)
-    for(let i=di;i>=0&&i>=di-10;i--){
-      let src=i===di?lines[i].slice(0,lines[i].indexOf(m[0])):lines[i];
-      if(/20\d\d[\/.\-]/.test(src)) src=src.replace(/20\d\d[\/.\-]\d{1,2}[\/.\-]\d{1,2}\d{0,2}:?\d{0,2}/,"");
-      let d=src.match(/(?<![\d.])(\d{1,2})[.,](\d{1,2})(?![\d:])/);
-      if(!d){const k=src.match(/(?<!\d)(\d)(\d{2})k?m/i); if(k) d=[k[0],k[1],k[2]];}
-      if(d){const v=+(d[1]+"."+d[2].padEnd(2,"0")); if(v>0.2&&v<60){out.distanceKm=v;break;}}
-    }
-  } else di=0;
-  // after workout time: sequential structure
-  let i=di+1;
-  const find=(from,fn,limit=40)=>{for(let k=from;k<Math.min(lines.length,from+limit);k++){const r=fn(lines[k],C[k],k); if(r) return {k,r};} return null;};
-  const pace=find(i,(l)=>{const m=l.match(P); if(!m) return null; const rest=ints(l.slice(l.indexOf(m[0])+m[0].length)); return {pace:+m[1]*60+ +m[2],hr:rest.find(n=>n>=60&&n<=230),steps:rest.find(n=>n>=300)};},8);
-  if(pace){out.paceSec=pace.r.pace; if(pace.r.hr) out.avgHr=pace.r.hr; if(pace.r.steps) out.steps=pace.r.steps; i=pace.k+1;}
-  // heart card: first line after pace with 2 ints in HR range and nothing like time/pace
-  const hr=find(i,(l)=>{ if(T.test(l)||P.test(l)) return null; const n=ints(l).filter(x=>x>=60&&x<=230); return n.length>=2&&ints(l).length<=3? n:null;},12);
-  if(hr){ out.avgHr=out.avgHr||hr.r[0]; out.maxHr=hr.r[1]; i=hr.k+1; }
-  // zones: next 5 time strings
-  const zt=[];let k=i;
-  for(;k<lines.length&&zt.length<5;k++){ if(P.test(lines[k])&&zt.length) break; const m=lines[k].match(/(\d{2})\s*[:.\s]\s*(\d{2})\s*[:.\s]\s*(\d{2})/); if(m) zt.push(+m[2]<60&&+m[3]<60 ? sec(m) : null); }
-  if(zt.length===5){ const [warmup,intensive,aerobic,anaerobic,vo2max]=zt; out.hrZones={warmup,intensive,aerobic,anaerobic,vo2max}; i=k; }
-  // pace card (avg / best) then splits
-  const pc=find(i,l=>(l.match(/\d{1,2}\s*'\s*\d{2}/g)||[]).length>=2?1:null,10); if(pc) i=pc.k+1;
-  // km毎ペース：「1 5'28"」「2 5'40"」…と番号が1から続く行を探す
-  const scanSplits = (from, to) => {
-    const sp=[]; let end=from;
-    for(let q=from;q<to;q++){
-      if(/ケイデンス|時間|km\|/.test(C[q])&&sp.length) break;
-      const c = C[q].replace(/"/g,"");
-      const m = c.match(/(\d{1,3})'(\d{2})/); if(!m) continue;
-      const idx = sp.length+1, pre = c.slice(0, m.index), pd = (pre.match(/\d+/g)||[]).pop();
-      let mins;
-      if(pd!=null && +pd===idx) mins = +m[1];                                           // 「1 5'28」
-      else if(pd==null && m[1].length>=2 && m[1].startsWith(String(idx))) mins = +m[1].slice(String(idx).length); // 「15'28」
-      else continue;                                                                       // 番号のないペース（グラフの目盛りなど）は使わない
-      const v = mins*60 + +m[2];
-      if(v>=150 && v<=900){ sp.push(v); end=q+1; }
-    }
-    return {sp, end};
-  };
-  let spr = scanSplits(i, Math.min(lines.length, i+25));
-  if(spr.sp.length<2) spr = scanSplits(0, lines.length);
-  if(spr.sp.length>=2){ out.splits = spr.sp; if(spr.end>i) i = spr.end; }
-  const notVo = l => !/m[il1|]\s*[\/|]|kg|ml/i.test(l);
-  // cadence: 2 ints in 100-260 (average ≤ max)
-  const cad=find(i,(l)=>{ if(T.test(l)||!notVo(l)) return null; const n=ints(l); const c=n.filter(x=>x>=100&&x<=260); return c.length>=2&&n.length<=3&&c[0]<=c[1]&&c[1]-c[0]<=80?c:null;},300);
-  if(cad){ out.cadence=cad.r[0]; out.maxCadence=cad.r[1]; i=cad.k+1; }
-  // stride: 2 ints 40-200 right after cadence (average ≤ max, close together)
-  const st=find(i,(l)=>{ if(T.test(l)||!notVo(l)) return null; const n=ints(l); const c=n.filter(x=>x>=40&&x<=200); return c.length>=2&&n.length<=3&&c[0]<=c[1]&&c[1]-c[0]<=40?c:null;},60);
-  if(st){ out.strideCm=st.r[0]; i=st.k+1; }
-  // vo2max + load: the "ml/kg/min" line
-  const vo=find(cad?cad.k+1:i,(l)=>{ const m=l.match(/(\d{2})\s*(?:m[il1|]|ml)/i); if(!m) return null; const n=ints(l.slice(l.indexOf(m[0])+m[0].length)); const load=n.filter(x=>x>=1&&x<=1000).pop(); return {v:+m[1],load};},300);
-  if(vo){ if(+vo.r.v>=20 && +vo.r.v<=90) out.vo2max=vo.r.v; if(vo.r.load!=null) out.trainingLoad=vo.r.load; }
-  // effect value: a lone d.d between stride and the VO2 line
-  const teFrom = st ? st.k+1 : (cad ? cad.k+1 : i), teTo = vo ? vo.k : lines.length;
-  for(let q=teFrom;q<teTo;q++){ const m=C[q].match(/^[^\d]{0,4}([0-5])[.,](\d)[^\d]{0,4}$/); if(m){ out.trainingEffect=+(m[1]+"."+m[2]); break; } }
-  // recovery hours + vitality: "27 時間 +28"
-  const rec=find(vo?vo.k+1:teFrom,(l)=>{const m=l.match(/^\D{0,3}(\d{1,3})\s*\D{0,6}\s*([+\-])\s*(\d{1,3})(?!\d)/)||l.match(/(\d{1,3})\s*時間/); return m&&+m[1]<=200?m:null;},30);
-  if(rec){ out.recoveryHours=+rec.r[1]; if(rec.r[3]!=null) out.vitality=(rec.r[2]==="-"?-1:1)*+rec.r[3]; }
-  // fallbacks
-  if(out.distanceKm==null&&out.durationSec&&out.paceSec) out.distanceKm=Math.round(out.durationSec/out.paceSec*100)/100;
-  if(out.paceSec==null&&out.distanceKm&&out.durationSec) out.paceSec=Math.round(out.durationSec/out.distanceKm);
-  if(out.splits&&out.distanceKm&&out.splits.length>Math.ceil(out.distanceKm)+1) delete out.splits;
-  return out;
-}
-
 function openNewRun(defDate){
   openSheet(`<h3>ランを記録</h3>
     <label class="drop" for="img"><input type="file" id="img" accept="image/*" multiple>
@@ -607,7 +392,7 @@ function openNewRun(defDate){
       const files = [...e.target.files]; if(!files.length) return;
       $("readArea").innerHTML = `<div class="row" style="gap:6px;overflow-x:auto">${files.map((f,i)=>`<img src="${URL.createObjectURL(f)}" alt="画像${i+1}" style="height:120px;width:auto;border-radius:8px;flex:none">`).join("")}</div><div class="banner"><span class="spin"></span><span id="rsTxt">読み取りの準備をしています（初回は文字データの読み込みで少し時間がかかります）</span></div>`;
       let ex = {}, failed = false;
-      try{ ex = await ocrScreenshots(files, (i,p)=>{ const t = $("rsTxt"); if(t && p>=0) t.textContent = files.length>1 ? `画像${i+1}/${files.length}を読み取っています ${Math.min(100,p)}%` : `文字を読み取っています ${Math.min(100,p)}%`; }); }
+      try{ ex = await RunOcr.ocrScreenshots(files, (i,p)=>{ const t = $("rsTxt"); if(t && p>=0) t.textContent = files.length>1 ? `画像${i+1}/${files.length}を読み取っています ${Math.min(100,p)}%` : `文字を読み取っています ${Math.min(100,p)}%`; }); }
       catch(err){ failed = true; }
       const found = Object.keys(ex).length;
       openRunForm({...ex, date: logicalDateOf(ex.startAt) || defDate || logicalToday(), _read: failed ? "fail" : found ? "ok" : "none"});
@@ -620,6 +405,7 @@ function openRunForm(r, existingId){
     : r._read==="none" ? `<div class="note small">数値を読み取れませんでした。手で入れてください。</div>`
     : r._read==="fail" ? `<div class="note small">読み取りに失敗しました（初回は通信が必要です）。手で入れてください。</div>` : "";
   openSheet(`<h3>${existingId?"記録を直す":"内容を確認して保存"}</h3>${readNote}
+    <div class="note small" id="fChk" hidden></div>
     <div class="grid2">
       <div class="field"><label for="fDate">記録する日</label><input type="date" id="fDate" value="${esc(r.date||"")}"></div>
       <div class="field"><label for="fStart">開始時刻</label><input type="time" id="fStart" value="${esc(String(r.startAt||"").slice(11,16))}"></div>
@@ -649,12 +435,13 @@ function openRunForm(r, existingId){
     <div class="note small" id="fErr" hidden></div>
     <button class="btn primary" id="fSave">保存</button>
     <div class="small muted" style="text-align:center">アプリのバージョン ${APP_VERSION}</div>
-    ${r._read && lastOcrText ? `<details class="card"><summary class="small" style="cursor:pointer;font-weight:700">読み取った文字を見る（うまく読めないときの確認用・v${APP_VERSION}）</summary>
+    ${r._read && RunOcr.lastText ? `<details class="card"><summary class="small" style="cursor:pointer;font-weight:700">読み取った文字を見る（うまく読めないときの確認用・v${APP_VERSION}）</summary>
       <div class="small muted">読み取りがうまくいかないときは、この文字をコピーして改善の相談に使えます。</div>
       <button class="btn ghost" id="rawCopy" type="button">文字をコピー</button>
-      <textarea id="rawTxt" rows="8" readonly style="width:100%;font-size:12px">${esc(lastOcrText)}</textarea></details>` : ""}`, sh=>{
+      <textarea id="rawTxt" rows="8" readonly style="width:100%;font-size:12px">${esc(RunOcr.lastText)}</textarea></details>` : ""}`, sh=>{
     const feel = bindFeel(sh, r);
-    const rc = $("rawCopy"); if(rc) rc.onclick = async()=>{ try{ await navigator.clipboard.writeText(lastOcrText); toast("コピーしました"); }catch(e){ const t=$("rawTxt"); t.focus(); t.select(); } };
+    bindRunCheck(sh, r);
+    const rc = $("rawCopy"); if(rc) rc.onclick = async()=>{ try{ await navigator.clipboard.writeText(RunOcr.lastText); toast("コピーしました"); }catch(e){ const t=$("rawTxt"); t.focus(); t.select(); } };
     const relog = ()=>{ const t = $("fStart").value; const base = String(r.startAt||"").slice(0,10); if(t && base){ const k = logicalDateOf(`${base} ${t}`); if(k) $("fDate").value = k; } };
     $("fStart").onchange = relog;
     $("fSave").onclick = ()=>{
@@ -681,6 +468,35 @@ function openRunForm(r, existingId){
       closeSheet(); S.tab="cal"; render(); toast("記録しました");
     };
   });
+}
+
+/* 読み取った値どうしの食い違いを、保存前の画面で「要確認」として見せる（値は勝手に直さない） */
+const CHK_INPUT = {distanceKm:"fDist", durationSec:"fDur", paceSec:"fPace", avgHr:"fHr", maxHr:"fMax", cadence:"fCad", strideCm:"fStr", splits:"fSplits"};
+// この画面に入力欄がない項目。読み違いなら、記録しないことを選べるようにする
+const CHK_LOCKED = {hrZones:"心拍ゾーン", steps:"歩数", maxCadence:"最大ケイデンス"};
+function bindRunCheck(sh, r){
+  const run = ()=>{
+    const dist = num($("fDist").value), dur = parseDur($("fDur").value);
+    const cur = {
+      distanceKm: dist, durationSec: dur, paceSec: parseDur($("fPace").value),
+      avgHr: num($("fHr").value), maxHr: num($("fMax").value), cadence: num($("fCad").value), strideCm: num($("fStr").value),
+      splits: $("fSplits").value.split(/[\s,、]+/).map(parseDur).filter(n=>n && n>120 && n<1200),
+      hrZones: r.hrZones||null, steps: r.steps??null, maxCadence: r.maxCadence??null
+    };
+    const res = RunOcr.checkRun(cur);
+    Object.entries(CHK_INPUT).forEach(([f,id])=>{ const el = $(id); if(el) el.closest(".field").classList.toggle("chk", !!res.fields[f]); });
+    const box = $("fChk");
+    const locked = Object.keys(CHK_LOCKED).filter(f=>res.fields[f] && cur[f]!=null);
+    box.hidden = !res.issues.length;
+    box.innerHTML = res.issues.length ? `<b>要確認</b>（スクショと見比べてください）<ul class="clean">${res.issues.map(i=>`<li>${esc(i.msg)}</li>`).join("")}</ul>`
+      + (locked.length ? `<div class="small" style="margin-top:6px">${locked.map(f=>CHK_LOCKED[f]).join("・")}はこの画面では直せません。スクショと違っていたら、記録しないこともできます。</div><div class="btns">${locked.map(f=>`<button type="button" class="btn ghost" data-drop="${f}">${CHK_LOCKED[f]}を記録しない</button>`).join("")}</div>` : "") : "";
+  };
+  sh.addEventListener("input", e=>{ if(e.target.matches("input")) run(); });
+  $("fChk").addEventListener("click", e=>{
+    const f = e.target.dataset && e.target.dataset.drop;
+    if(f && CHK_LOCKED[f]){ r[f] = null; run(); toast(`${CHK_LOCKED[f]}は記録しません`); }
+  });
+  run();
 }
 
 /* ---------- weekly analysis (rule-based) ---------- */
@@ -960,7 +776,7 @@ function openAsk(mon){
 const TYPE_BY_LABEL = {"イージー":"easy","ジョグ":"easy","リカバリー":"recovery","ロング":"long","ロング走":"long","閾値":"threshold","閾値走":"threshold","テンポ走":"threshold","ペース走":"threshold","インターバル":"interval","レースペース":"race","レースペース走":"race","休み":"rest","休養":"rest","完全休養":"rest"};
 function parsePlanBlock(text){
   const out = [];
-  const t = normalizeOcr(text).replace(/[ 　\t]+/g," ");
+  const t = RunOcr.normalizeOcr(text).replace(/[ 　\t]+/g," ");
   t.split(/\n/).forEach(line=>{
     const m = line.match(/(20\d\d)[-\/.](\d{1,2})[-\/.](\d{1,2})\s*(?:\([^)]*\)|（[^）]*）)?\s*(\S+)(.*)$/);
     if(!m) return;
@@ -1163,4 +979,4 @@ document.addEventListener("visibilitychange", ()=>{ if(!document.hidden){ maybeA
 maybeAuto();
 render();
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
-if(typeof module!=="undefined") module.exports = {parseMiFitness, analyzeWeek, buildWeek, logicalDateOf, buildConsultText, parsePlanBlock, planHealth, applyHealth};
+if(typeof module!=="undefined") module.exports = {analyzeWeek, buildWeek, logicalDateOf, buildConsultText, parsePlanBlock, planHealth, applyHealth};

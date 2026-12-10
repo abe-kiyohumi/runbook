@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>スクショ読み取りの測定（ランニング手帳）</title>
+<style>
+  :root{color-scheme:light dark;--ink:#1d2421;--muted:#6b756f;--line:#d9dfdb;--bg:#f4f6f5;--card:#fff;--accent:#14966b;--warn-soft:#fdf1dd}
+  @media (prefers-color-scheme:dark){:root{--ink:#e6ebe8;--muted:#9aa5a0;--line:#2f3633;--bg:#141816;--card:#1c211f;--warn-soft:#3a2c12}}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Hiragino Sans",sans-serif}
+  main{max-width:720px;margin:0 auto;padding:16px}
+  h1{font-size:20px;margin:4px 0 12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+  .small{font-size:13px}.muted{color:var(--muted)}
+  .note{background:var(--warn-soft);border-radius:10px;padding:10px 12px;font-size:13px}
+  label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-top:8px}
+  select,input[type=file],textarea{font:inherit;font-size:16px;width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--card);color:var(--ink)}
+  textarea{font-size:12px;font-family:ui-monospace,Menlo,monospace}
+  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px;width:100%;margin-top:10px;background:var(--accent);color:#fff}
+  button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+  button:disabled{opacity:.5}
+  ul{padding-left:20px;margin:6px 0}
+</style>
+</head>
+<body>
+<main>
+  <h1>スクショ読み取りの測定</h1>
+  <div class="note">選んだ画像と正解ファイルは、この端末の中だけで読みます。どこにも送りません。<br>結果の表は件数と割合だけなので、プルリクエストに貼れます。<b>「読み取った文字を保存」で作るファイルには実際の値が入るので、共有しないでください。</b></div>
+
+  <div class="card">
+    <b>1. 素材を選ぶ</b>
+    <div class="small muted">スクショ（画像）と正解ファイル（<code>名前.json</code>）をまとめて選びます。画像は、正解ファイルと同じ名前か、その名前で始まるもの（<code>case01.png</code>、<code>case01-2.png</code> など）が1件分として扱われます。書き方は README を見てください。</div>
+    <label for="files">素材</label>
+    <input type="file" id="files" multiple accept="image/*,.json,application/json">
+    <div id="cases" class="small"></div>
+  </div>
+
+  <div class="card">
+    <b>2. 読み取りの設定</b>
+    <div class="small muted">最初は既定のまま測ると、今のアプリと同じ結果（基準）になります。設定を1つずつ変えて比べてください。</div>
+    <div class="grid">
+      <div><label for="langs">言語</label><select id="langs"><option value="jpn,eng" selected>日本語＋英語（既定）</option><option value="eng">英語のみ</option><option value="jpn">日本語のみ</option></select></div>
+      <div><label for="psmBody">本文の分割</label><select id="psmBody"><option value="3" selected>3（既定）</option><option value="4">4</option><option value="6">6</option><option value="11">11</option></select></div>
+      <div><label for="psmBar">km毎バーの分割</label><select id="psmBar"><option value="7" selected>7（既定）</option><option value="8">8</option><option value="13">13</option></select></div>
+    </div>
+    <button id="run" disabled>測定する</button>
+    <div id="prog" class="small muted"></div>
+  </div>
+
+  <div class="card" id="out" hidden>
+    <b>3. 結果</b>
+    <textarea id="md" rows="18" readonly></textarea>
+    <button id="copy" class="ghost">表をコピー</button>
+    <button id="save" class="ghost">読み取った文字を保存（手元用・共有しない）</button>
+    <div class="small muted">保存したファイル <code>ocr-texts.json</code> を素材フォルダに置くと、パソコンで <code>node tools/ocr-eval/eval-text.js</code> を使い、画像を読み直さずに解析だけを測れます。</div>
+  </div>
+</main>
+<script src="../../ocr.js"></script>
+<script src="score.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const base = n => n.replace(/\.[^.]+$/, "");
+let groups = [];
+
+$("files").onchange = async e => {
+  const files = [...e.target.files];
+  const truths = files.filter(f=>/\.json$/i.test(f.name) && f.name!=="ocr-texts.json");
+  const images = files.filter(f=>/^image\//.test(f.type) || /\.(png|jpe?g|heic|webp)$/i.test(f.name));
+  groups = [];
+  const used = new Set();
+  for(const t of truths.sort((a,b)=>a.name.localeCompare(b.name))){
+    const name = base(t.name);
+    const imgs = images.filter(f=>{ const b = base(f.name); return b===name || (b.startsWith(name) && /^[-_ (（]/.test(b.slice(name.length))); })
+                       .sort((a,b)=>a.name.localeCompare(b.name, undefined, {numeric:true}));
+    imgs.forEach(f=>used.add(f));
+    let truth = null;
+    try{ truth = JSON.parse(await t.text()); }catch(err){}
+    groups.push({name, imgs, truth});
+  }
+  const ok = groups.filter(g=>g.truth && g.imgs.length);
+  const bad = groups.filter(g=>!g.truth || !g.imgs.length);
+  const orphan = images.filter(f=>!used.has(f)).length;
+  $("cases").innerHTML = `<ul><li>測定できる素材：${ok.length}件（画像${ok.reduce((a,g)=>a+g.imgs.length,0)}枚）</li>`
+    + (bad.length ? `<li>正解ファイルが読めないか、画像が見つからない：${bad.length}件</li>` : "")
+    + (orphan ? `<li>どの正解ファイルにも当てはまらない画像：${orphan}枚</li>` : "") + `</ul>`;
+  groups = ok;
+  $("run").disabled = !groups.length;
+};
+
+let texts = {};
+$("run").onclick = async () => {
+  const opts = {langs: $("langs").value.split(","), psmBody: $("psmBody").value, psmBar: $("psmBar").value};
+  const setting = `言語 ${opts.langs.join("+")}／本文の分割 ${opts.psmBody}／km毎バーの分割 ${opts.psmBar}`;
+  $("run").disabled = true; $("out").hidden = true; texts = {};
+  const cases = [], times = [];
+  try{
+    for(let i=0;i<groups.length;i++){
+      const g = groups[i];
+      const pred = await RunOcr.ocrScreenshots(g.imgs, (fi,p)=>{ $("prog").textContent = `${i+1}/${groups.length}件目・画像${fi+1}/${g.imgs.length}枚目 ${Math.min(100,p)}%`; }, opts);
+      RunOcr.lastResults.forEach(r=>times.push(r.ms));
+      texts[g.name] = RunOcr.lastText;
+      cases.push(OcrScore.scoreCase(pred, g.truth, RunOcr.checkRun(pred)));
+    }
+    const s = OcrScore.summarize(cases, times);
+    $("md").value = OcrScore.toMarkdown(s, `スクショ読み取りの精度（${setting}）`);
+    $("prog").textContent = "終わりました。";
+    $("out").hidden = false;
+  }catch(err){
+    $("prog").textContent = "読み取りに失敗しました（初回は文字データの読み込みに通信が必要です）。";
+  }finally{ $("run").disabled = false; }
+};
+$("copy").onclick = async () => { try{ await navigator.clipboard.writeText($("md").value); $("copy").textContent = "コピーしました"; }catch(e){ $("md").select(); } };
+$("save").onclick = () => {
+  const blob = new Blob([JSON.stringify({savedAt: new Date().toISOString(), texts}, null, 1)], {type:"application/json"});
+  const file = new File([blob], "ocr-texts.json", {type:"application/json"});
+  if(navigator.canShare && navigator.canShare({files:[file]})){ navigator.share({files:[file]}).catch(()=>{}); return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "ocr-texts.json"; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+</script>
+</body>
+</html>
