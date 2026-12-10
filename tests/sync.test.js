@@ -99,6 +99,27 @@ test("マージ：プロフィールは新しいほう、作成日は古いほ�
   assert.equal(a.createdAt, "2026-10-22 09:00");
 });
 
+test("マージ：更新時刻のない以前のプロフィールも、未設定の端末には渡る", () => {
+  const a = {...fresh(), profile: "目標：ハーフ", profileMtime: null};
+  const b = {...fresh(), profile: null, profileMtime: null};
+  S.mergeInto(b, S.sliceMeta(a));
+  assert.equal(b.profile, "目標：ハーフ");
+});
+test("マージ：更新時刻のないプロフィールが両方にあっても、どちらの端末でも同じ結果になる", () => {
+  const a = {...fresh(), profile: "Aのプロフィール"}, b = {...fresh(), profile: "Bのプロフィール"};
+  const a2 = clone(a); S.mergeInto(a2, S.sliceMeta(b));
+  const b2 = clone(b); S.mergeInto(b2, S.sliceMeta(a));
+  assert.equal(a2.profile, b2.profile);
+});
+test("マージ：あとで書き換えたプロフィールは、以前のプロフィールより優先される", () => {
+  const a = {...fresh(), profile: "以前のまま"};
+  S.mergeInto(a, {profile: "書き換えた", profileMtime: 5});
+  assert.equal(a.profile, "書き換えた");
+  const b = {...fresh(), profile: "書き換えた", profileMtime: 5};
+  S.mergeInto(b, {profile: "以前のまま"});
+  assert.equal(b.profile, "書き換えた");
+});
+
 /* ---------- 重複の除去 ---------- */
 test("重複：別々の端末で同じランを記録していたら1件にする（値の多いほうを残す）", () => {
   S._reset();
@@ -211,6 +232,35 @@ test("同期：通信できないときは未送信として残り、記録は�
   assert.equal(S.status().pending, 1);
   assert.equal(S.status().stopped, false);    // 通信の問題なら、自動の同期は止めない
   assert.ok(db.runs["20261201-a"]);
+});
+test("同期：最初の同期で、以前からあるプロフィールも送られ、ほかの端末に入る", async () => {
+  const {files, client} = fakeRepo();
+  const a = device(); a.profile = "以前からのプロフィール"; // 更新時刻なし
+  S.initTracker(a, {reset: true});
+  await S.syncNow({client});
+  const b = device();
+  await S.syncNow({client});
+  assert.equal(b.profile, "以前からのプロフィール");
+  assert.equal(JSON.parse(files.get("meta.json").text).profile, "以前からのプロフィール");
+});
+test("同期：GitHub 上のファイルが読めないときは上書きせず、止めて知らせる", async () => {
+  const {files, client} = fakeRepo();
+  files.set("2026.json", {text: "{ 壊れた", sha: "bad1"});
+  const db = device();
+  db.runs["20261201-a"] = run("2026-12-01"); S.onPersist(db);
+  const r = await S.syncNow({client});
+  assert.equal(r.ok, false);
+  assert.equal(files.get("2026.json").text, "{ 壊れた");     // 上書きしていない
+  assert.equal(S.status().stopped, true);
+  assert.match(S.status().error.msg, /2026\.json/);
+  assert.ok(db.runs["20261201-a"]);                          // 端末の記録は残る
+});
+test("通信：応答がないときは時間切れにして、待ち続けない", async () => {
+  const never = () => new Promise(() => {});
+  const c = S.makeClient({repo: "someone/runbook_data", token: "t"}, never, 50);
+  const t0 = Date.now();
+  await assert.rejects(c.repo(), e => e.kind === "timeout");
+  assert.ok(Date.now() - t0 < 1000);
 });
 test("同期：トークンが無効なら自動の同期を止め、理由を残す", async () => {
   const db = device();

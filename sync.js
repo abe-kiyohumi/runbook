@@ -103,9 +103,13 @@ function mergeInto(local, remote){
       }
     }
   }
-  // プロフィールなど（meta.json）
-  if(remote.profileMtime != null && (remote.profileMtime > (local.profileMtime ?? -1))){
-    local.profile = remote.profile ?? null; local.profileMtime = remote.profileMtime; changed = true;
+  // プロフィールなど（meta.json）。記録と同じく新しいほう。
+  // v2.5 より前のプロフィールには更新時刻がないので、「設定されていれば時刻0」として扱う（未設定の端末には必ず渡る）。
+  // 時刻が同じなら、どの端末でも同じ結果になるよう JSON の大小で決める
+  const pTime = o => o.profileMtime != null ? o.profileMtime : (o.profile != null ? 0 : -1);
+  const rp = pTime(remote), lp = pTime(local);
+  if(rp > lp || (rp === lp && rp >= 0 && stable(remote.profile ?? null) > stable(local.profile ?? null))){
+    local.profile = remote.profile ?? null; local.profileMtime = remote.profileMtime ?? null; changed = true;
   }
   if(remote.healthImportedAt && String(remote.healthImportedAt) > String(local.healthImportedAt||"")){ local.healthImportedAt = remote.healthImportedAt; changed = true; }
   if(remote.createdAt && (!local.createdAt || String(remote.createdAt) < String(local.createdAt))){ local.createdAt = remote.createdAt; changed = true; }
@@ -192,16 +196,23 @@ function b64decode(b64){
   return new TextDecoder("utf-8").decode(bytes);
 }
 class SyncError extends Error{ constructor(kind, status, msg){ super(msg||kind); this.kind = kind; this.status = status; } }
-function makeClient(cfg, fetchImpl){
+const TIMEOUT_MS = 15000; // 応答がないまま待ち続けない（起動時の週のまとめ作成などを待たせないため）
+function makeClient(cfg, fetchImpl, timeoutMs){
   const f = fetchImpl || ((...a)=>root.fetch(...a));
+  const limit = timeoutMs || TIMEOUT_MS;
   const base = `https://api.github.com/repos/${cfg.repo}`;
   async function call(method, path, payload){
     let res;
+    const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timedOut = false;
+    const tid = setTimeout(()=>{ timedOut = true; if(ac) ac.abort(); }, limit);
     try{
-      res = await f(base + path, {method, cache:"no-store", headers:{
+      res = await Promise.race([f(base + path, {method, cache:"no-store", signal: ac ? ac.signal : undefined, headers:{
         "Accept":"application/vnd.github+json", "Authorization":`Bearer ${cfg.token}`, "X-GitHub-Api-Version":"2022-11-28",
-        ...(payload ? {"Content-Type":"application/json"} : {})}, body: payload ? JSON.stringify(payload) : undefined});
-    }catch(e){ throw new SyncError("network"); }
+        ...(payload ? {"Content-Type":"application/json"} : {})}, body: payload ? JSON.stringify(payload) : undefined}),
+        new Promise((_, rej)=>setTimeout(()=>rej(new Error("timeout")), limit + 50))]);
+    }catch(e){ throw new SyncError(timedOut || e.message==="timeout" ? "timeout" : "network"); }
+    finally{ clearTimeout(tid); }
     if(res.ok) return res.status===204 ? null : res.json();
     let data = null; try{ data = await res.json(); }catch(e){}
     const st = res.status;
@@ -239,9 +250,11 @@ const MSG = {
   rate: "GitHub への通信回数の上限に達しました。しばらくしてから自動で再開します。",
   network: "通信できませんでした。記録はこの端末に保存されています。通信できるようになったら自動で送ります。",
   conflict: "ほかの端末と同時に保存したため、送り直せませんでした。もう一度同期してください。",
+  timeout: "GitHub から応答がありませんでした。記録はこの端末に保存されています。あとで自動で送ります。",
+  broken: "GitHub 上のデータ（{file}）が読めない形になっています。上書きしないよう同期を止めました。runbook_data のそのファイルを確認してください。",
   other: "同期できませんでした。記録はこの端末に保存されています。"
 };
-const STOPS = new Set(["auth","perm","notfound"]); // 設定を直すまで自動の同期を止める
+const STOPS = new Set(["auth","perm","notfound","broken"]); // 設定を直すまで自動の同期を止める
 
 /* ---------- 同期の本体 ---------- */
 let hooks = null, running = null, again = false, timer = null;
@@ -295,7 +308,14 @@ async function run(opts){
     for(const f of (Array.isArray(list) ? list : [])){ const m = /^(\d{4}|meta)\.json$/.exec(f.name||""); if(m) remote[m[1]] = f.sha; }
     const first = !s.everSynced;
     const fetched = {};
-    const pull = async name => { const g = await client.get(`${name}.json`); let d = null; try{ d = JSON.parse(g.text); }catch(e){} fetched[name] = {sha:g.sha, data:d, text:g.text}; return d; };
+    const pull = async name => {
+      const g = await client.get(`${name}.json`);
+      let d = null;
+      try{ d = JSON.parse(g.text); }catch(e){}
+      // 読めないファイルを、この端末の内容で上書きしない（手で直したときの書き間違いなどに気づけるよう、止めて知らせる）
+      if(!d || typeof d !== "object") throw new SyncError("broken", 0, `${name}.json`);
+      fetched[name] = {sha:g.sha, data:d, text:g.text}; return d;
+    };
     // 1. ほかの端末の変更を取り込む
     let merged = false;
     for(const name of Object.keys(remote)){
@@ -330,7 +350,7 @@ async function run(opts){
   }catch(e){
     const kind = e.kind || "other";
     const set = new Set(s.pending); working.forEach(y=>set.add(y)); s.pending = [...set]; // 送れなかった分は残す
-    s.error = {kind, msg: MSG[kind] || MSG.other, at: Date.now()}; saveState();
+    s.error = {kind, msg: (MSG[kind] || MSG.other).replace("{file}", kind==="broken" ? e.message : ""), at: Date.now()}; saveState();
     try{ hooks.save(); }catch(x){}
     hooks.onStatus && hooks.onStatus("error");
     return {ok:false, kind};
