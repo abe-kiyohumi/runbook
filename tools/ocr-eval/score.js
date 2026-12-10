@@ -19,9 +19,14 @@ const FIELDS = [
   {key:"strideCm", label:"ストライド"},
   {key:"splits", label:"km毎のペース", list:true},
   {key:"hrZones", label:"心拍ゾーン", zones:true},
-  {key:"trainingEffect", label:"効果の評価"},
+  {key:"trainingEffect", label:"効果 有酸素"},
+  {key:"trainingEffectStatus", label:"有酸素の評価", text:true},
+  {key:"trainingEffectAnaerobic", label:"効果 無酸素"},
+  {key:"trainingEffectAnaerobicStatus", label:"無酸素の評価", text:true},
   {key:"vo2max", label:"VO2max"},
+  {key:"vo2maxLevel", label:"VO2maxの評価", text:true},
   {key:"trainingLoad", label:"トレーニング負荷"},
+  {key:"trainingLoadLevel", label:"負荷の程度", text:true},
   {key:"recoveryHours", label:"回復時間"},
   {key:"vitality", label:"活力スコア"}
 ];
@@ -43,14 +48,15 @@ function normTruth(t){
     if(f.time) v = toSec(v);
     else if(f.list) v = (Array.isArray(v) ? v : String(v).split(/[\s,、]+/)).map(toSec).filter(x=>x!=null);
     else if(f.zones){ const z = {}; ZONES.forEach(k=>z[k]=toSec(v[k])); v = z; }
-    else if(f.key!=="startAt") v = Number(v);
+    else if(f.key!=="startAt" && !f.text) v = Number(v);
     o[f.key] = v;
   }
   return o;
 }
 function same(f, a, b){
   if(f.key==="distanceKm") return Math.abs(a-b) < 0.005;
-  if(f.key==="trainingEffect") return Math.abs(a-b) < 0.05;
+  if(f.key==="trainingEffect" || f.key==="trainingEffectAnaerobic") return Math.abs(a-b) < 0.05;
+  if(f.text) return String(a).trim()===String(b).trim();
   if(f.list) return Array.isArray(a) && a.length===b.length && a.every((x,i)=>Math.round(x)===Math.round(b[i]));
   if(f.zones) return !!a && ZONES.every(k=>a[k]!=null && Math.round(a[k])===Math.round(b[k]));
   if(f.key==="startAt") return String(a)===String(b);
