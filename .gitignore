@@ -1,0 +1,7 @@
+# OCR測定の素材（実スクショ・正解・読み取った文字）はリポジトリに入れない
+tools/ocr-eval/local/
+ocr-texts.json
+*.truth.json
+# 手元の作業ファイル
+node_modules/
+.DS_Store
