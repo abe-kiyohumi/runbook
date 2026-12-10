@@ -93,7 +93,7 @@ function summarize(cases, times){
   const tm = (times||[]).filter(x=>x>0);
   return {
     cases: cases.length, rows,
-    coreN: sum(core,"n"), coreOk: sum(core,"ok"),
+    coreN: sum(core,"n"), coreOk: sum(core,"ok"), allN: sum(rows,"n"), allOk: sum(rows,"ok"),
     wrong: sum(rows,"wrong"), wrongFlagged: sum(rows,"wrongFlagged"), ok: sum(rows,"ok"), okFlagged: sum(rows,"okFlagged"),
     images: tm.length, msAvg: tm.length ? tm.reduce((a,b)=>a+b,0)/tm.length : null, msMax: tm.length ? Math.max(...tm) : null
   };
@@ -110,7 +110,8 @@ function toMarkdown(s, title){
     const extra = r.items!=null ? `（1本ずつ ${r.itemsOk}/${r.items}）` : "";
     lines.push(`| ${r.label}${r.core?"★":""}${extra} | ${r.n} | ${r.ok} | ${r.wrong} | ${r.missing} | ${pct(r.ok,r.n)} | ${r.wrongFlagged}/${r.wrong} | ${r.okFlagged}/${r.ok} |`);
   }
-  lines.push("", `★基本データ（距離・時間・平均ペース・平均/最大心拍）の一致率：${pct(s.coreOk,s.coreN)}（${s.coreOk}/${s.coreN}）`);
+  lines.push("", `**全体の一致率：${pct(s.allOk,s.allN)}（${s.allOk}/${s.allN}）**`);
+  lines.push(`★基本データ（距離・時間・平均ペース・平均/最大心拍）の一致率：${pct(s.coreOk,s.coreN)}（${s.coreOk}/${s.coreN}）`);
   lines.push(`誤読を要確認で見つけられた割合：${pct(s.wrongFlagged,s.wrong)}（${s.wrongFlagged}/${s.wrong}）／正しい値への誤った要確認：${pct(s.okFlagged,s.ok)}（${s.okFlagged}/${s.ok}）`);
   return lines.join("\n");
 }

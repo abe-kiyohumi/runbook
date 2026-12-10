@@ -234,6 +234,7 @@ test("採点：表には件数と割合だけが入り、値そのものは入�
   const md = score.toMarkdown(s, "テスト");
   for(const v of ["7.31", "73.1", "2777", "163"]) assert.ok(!md.includes(v), `表に値 ${v} が入っている`);
   assert.match(md, /66\.7%/);
+  assert.match(md, /全体の一致率：66\.7%（4\/6）/);
 });
 
 /* ---------- アプリの記録を正解として使う（score.js） ---------- */
@@ -260,4 +261,32 @@ test("記録を正解にした採点：確認画面の文字（33:30 など）�
   assert.equal(res.hrZones.status, "ok");
   assert.equal(res.splits.status, "wrong"); // 正解は2本だけ書いた
   assert.equal(res.splits.itemsOk, 2);
+});
+
+/* ---------- km毎ペースを小計で補う（値はすべて架空） ---------- */
+test("小計：「5 km | 時間: 00:29:40」を読む（区切りや「時間」の読み違いも）", () => {
+  assert.deepEqual(ocr.subtotalsOf("5 km | 時 間 : 00:29:40\n10 km | 時 間 : 00:59:05"), {5: 1780, 10: 3545});
+  assert.deepEqual(ocr.subtotalsOf("5 km l 時 画 : 00:29:40"), {5: 1780});
+  assert.deepEqual(ocr.subtotalsOf("ワークアウト時間 00:38:10"), {});
+});
+test("小計で補う：1〜5本目で読めなかったのが1本だけなら、小計から計算して埋める", () => {
+  const sp = [365, 358, null, 355, 350, 349, 344];
+  assert.deepEqual(ocr.repairSplits(sp, {5: 1780}), [365, 358, 352, 355, 350, 349, 344]);
+  assert.deepEqual(sp[2], null); // 元の配列は変えない
+});
+test("小計で補う：同じ区間で2本読めなかったときは埋めない（どちらがいくつか決められない）", () => {
+  assert.deepEqual(ocr.repairSplits([365, null, null, 355, 350], {5: 1780}), [365, null, null, 355, 350]);
+});
+test("小計で補う：6〜10本目は、10kmまでの小計から5kmまでの小計を引いて使う", () => {
+  const sp = [365, 358, 352, 355, 350, 349, 344, null, 351, 356];
+  const r = ocr.repairSplits(sp, {5: 1780, 10: 1780 + 349 + 344 + 346 + 351 + 356});
+  assert.equal(r[7], 346);
+});
+test("小計で補う：計算した値がペースとしてありえなければ埋めない", () => {
+  assert.deepEqual(ocr.repairSplits([365, null, 352, 355, 350], {5: 3000}), [365, null, 352, 355, 350]);
+});
+test("読み取った文字から：読めなかったバーも位置を保ち、小計で埋める（先頭のバー以外の帯は除く）", () => {
+  const raw = `=== 画像1 ===\n${SYN}\n5 km | 時間: 00:33:20\n--- km毎のバー ---\nnTonRn\n6'45"\n6'38"\n5"x"\n6'36"\n6'40"\n6'40"\n`;
+  const r = ocr.parseRawText(raw);
+  assert.deepEqual(r.splits, [405, 398, 401, 396, 400, 400]); // 3本目（401）を小計 2000秒 から計算
 });

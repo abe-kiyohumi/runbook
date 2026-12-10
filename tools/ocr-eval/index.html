@@ -84,6 +84,7 @@
   <div class="card" id="out" hidden>
     <b>5. 結果</b>
     <textarea id="md" rows="18" readonly></textarea>
+    <div id="perCase" class="small"></div>
     <button id="copy" class="ghost">表をコピー</button>
     <button id="save" class="ghost">読み取った文字を保存（手元用・共有しない）</button>
     <div class="small muted">保存したファイル <code>ocr-texts.json</code> は、パソコンで <code>node tools/ocr-eval/eval-text.js</code> を使い、画像を読み直さずに解析だけを測るときに使えます。</div>
@@ -247,23 +248,34 @@ async function readAll(list){
     texts[c.name || `${i+1}回目`] = RunOcr.lastText;
   }
 }
-function showResult(cases, note){
+// 回ごとに、合わなかった項目の名前だけを出す（値は出さない。表のコピーにも入れない）
+function perCaseHtml(cases, names){
+  const lab = Object.fromEntries(OcrScore.FIELDS.map(f=>[f.key, f.label]));
+  const rows = cases.map((c,i)=>{
+    const bad = Object.entries(c).filter(([,r])=>r.status!=="ok").map(([k,r])=>`${lab[k]||k}（${r.status==="wrong"?"誤読":"未取得"}${r.flagged?"・要確認あり":""}）`);
+    return `<li><b>${esc(names[i])}</b>：${bad.length ? esc(bad.join("、")) : `<span class="ok">すべて一致</span>`}</li>`;
+  });
+  return `<div style="margin-top:8px"><b>回ごとの結果</b>（この端末に表示するだけで、表のコピーには入りません。合わなかった回の「読み取った文字」を見ると、原因が分かります）<ul>${rows.join("")}</ul></div>`;
+}
+function showResult(cases, note, names){
+  $("perCase").innerHTML = names ? perCaseHtml(cases, names) : "";
   const s = OcrScore.summarize(cases, lastTimes);
   $("md").value = OcrScore.toMarkdown(s, `スクショ読み取りの精度（${lastSetting}）`) + (note ? `\n\n${note}` : "");
   $("out").hidden = false; $("out").scrollIntoView({behavior:"smooth"});
 }
 function scoreRecords(){
-  const cases = [];
+  const cases = [], names = [];
   recCases.forEach((c,i)=>{
     if(!c.runId || !c.pred) return;
     if(document.querySelector(`input[data-c="${i}"]`)){ c.truth = readTruth(i); }
     c.confirmed = true;
     cases.push(OcrScore.scoreCase(c.pred, c.truth, RunOcr.checkRun(c.pred)));
+    names.push(`${i+1}回目（${runLabel(c.runId, runs[c.runId])}）`);
   });
   const skipped = recCases.length - cases.length;
   drawCases();
   if(!cases.length){ $("prog").textContent = "採点できる回がありません。記録を選んでください。"; return; }
-  showResult(cases, `正解：アプリに保存した記録を、スクショと見比べて確認したもの。${skipped ? `記録が見つからず採点しなかった回：${skipped}回。` : ""}`);
+  showResult(cases, `正解：アプリに保存した記録を、スクショと見比べて確認したもの。${skipped ? `記録が見つからず採点しなかった回：${skipped}回。` : ""}`, names);
 }
 $("run").onclick = async () => {
   // 読み取りの途中で採点できないよう、確認と結果を隠しておく
@@ -283,7 +295,7 @@ $("run").onclick = async () => {
     } else {
       const list = jsonGroups.map(g=>({...g}));
       await readAll(list);
-      showResult(list.map(g=>OcrScore.scoreCase(g.pred, g.truth, RunOcr.checkRun(g.pred))));
+      showResult(list.map(g=>OcrScore.scoreCase(g.pred, g.truth, RunOcr.checkRun(g.pred))), "", list.map(g=>g.name));
       $("prog").textContent = "終わりました。";
     }
   }catch(err){
