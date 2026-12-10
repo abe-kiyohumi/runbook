@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.15";
+const APP_VERSION = "2.16";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -63,6 +63,7 @@ if(!DB){
   persist();
 }
 if(!DB.body) DB.body = {};
+if(!DB.insights) DB.insights = {}; // AIの成長メモ（キーは保存した日時）
 if(!DB.deleted) DB.deleted = {};
 /* 保存。fromSync=true は同期で取り込んだ内容の保存（この端末での変更として数えない） */
 function persist(fromSync){
@@ -180,7 +181,7 @@ function renderCal(){
     k = addDays(k,1);
   }
   const legend = `<div class="legend">${Object.values(TYPES).map(t=>`<span><i class="${t.cls}"></i>${t.label}</span>`).join("")}<span><i style="box-shadow:inset 0 0 0 1.5px var(--c-run)"></i>実施</span></div>`;
-  return `${storeNote()}<div class="cal">${cells}</div>${legend}${renderDay(S.sel)}${autoBanner()}`;
+  return `${storeNote()}<div class="cal">${cells}</div>${legend}${renderDay(S.sel)}${autoBanner()}<div class="section"><button class="btn ghost" data-answer-paste="1">AIの回答を貼り付けて予定に入れる</button></div>`;
 }
 
 function autoBanner(){
@@ -254,7 +255,7 @@ function renderLog(){
     <div class="stat"><b class="num">${list.length}</b><span>回</span></div>
     <div class="stat"><b class="num">${r1(km28)}</b><span>直近4週 km</span></div>
     <div class="stat"><b class="num">${r1(total)}</b><span>累計 km</span></div></div></div>`;
-  return storeNote()+head+(list.length>=2?trendsHtml(list):"")+logListHtml(list);
+  return storeNote()+head+(list.length>=2?trendsHtml(list):"")+insightsHtml()+logListHtml(list);
 }
 /* 設定タブ：記録そのもの以外（同期・相談用プロフィール・ヘルスケアの取り込み・バックアップ・データの引っ越し） */
 function renderSettings(){
@@ -320,6 +321,21 @@ function trendsHtml(list){
     <div class="small muted">点を押すと、その日の値が出ます。心拍は気温や体調でも上下します。</div>
     <button class="btn ghost" data-consult-log="${days}">この推移をAIに相談する</button>
     ${es.length?`<details><summary class="small">数値で見る</summary><table class="viz-table"><tr><th>日付</th><th class="num">km</th><th class="num">ペース</th><th class="num">平均心拍</th></tr>${rows}</table></details>`:""}</div></div>`;
+}
+/* AIの成長メモ（記録タブ）：いちばん新しいメモを表と図で、総合の点の変化をグラフで、前のメモは開いて見る */
+function insightsHtml(){
+  const list = Object.entries(DB.insights||{}).sort((a,b)=>b[0].localeCompare(a[0]));
+  const btn = `<button class="btn ghost" data-answer-paste="1">AIの回答を貼り付ける</button>`;
+  if(!list.length) return `<div class="section" id="insightSec"><div class="sec-h"><h2>AIの成長メモ</h2></div><div class="card"><div class="small muted">「この推移をAIに相談する」などでAIに聞き、回答をコピーしてここに貼り付けると、成長の具合を表と図で残せます。</div>${btn}</div></div>`;
+  const meta = ([k,g]) => `${k.slice(0,10)} 保存${g.ai?`・${g.ai}`:""}`;
+  const [k0, g0] = list[0];
+  const scores = list.filter(([,g])=>g.score).map(([k,g])=>({date:(g.period&&g.period.to)||k.slice(0,10), y:g.score.value/(g.score.max||5)*5, label:g.score.note||""}));
+  const older = list.slice(1).map(e=>`<details class="card"><summary class="small"><b>${esc(e[1].period?`${e[1].period.from}〜${e[1].period.to}`:e[0].slice(0,10))}</b>${e[1].score?`　総合 ${esc(e[1].score.value)}/${esc(e[1].score.max||5)}`:""}</summary>${RunAI.growthCardHtml(e[1], {meta:meta(e)})}<button class="btn ghost sm" data-insight-del="${esc(e[0])}">このメモを消す</button></details>`).join("");
+  return `<div class="section" id="insightSec"><div class="sec-h"><h2>AIの成長メモ</h2><span class="sub">${list.length}件</span></div>
+    <div class="card">${RunAI.growthCardHtml(g0, {meta:meta(list[0])})}
+      <div class="btns">${btn}<button class="btn ghost sm" data-insight-del="${esc(k0)}" style="flex:none">消す</button></div></div>
+    ${scores.length>=2?`<div class="card"><div class="flabel">総合の点の変化（5点満点）</div>${RunViz.trendSvg(scores, {title:"総合の点の変化", fmt:v=>`${Math.round(v*10)/10}`, unit:"点"})}</div>`:""}
+    ${older}</div>`;
 }
 const runName = r => `${md(r.date)} ${r.distanceKm!=null?r1(r.distanceKm)+"km":""}`.trim();
 const BASIC = [
@@ -409,7 +425,7 @@ function weekCard(mon){
   }
   const canGen = st.runs.length || st.plans.length;
   const genBtn = canGen ? `<button class="btn ${w?"ghost":"primary"}" data-gen="${mon}">${w?"作り直す":isCur?"途中までの内容でまとめる":"まとめを作る"}</button>` : "";
-  const askBtn = canGen ? `<div class="btns"><button class="btn ghost" data-ask="${mon}">AIに相談する</button><button class="btn ghost" data-paste="${mon}">AIの回答を予定に反映</button></div>` : "";
+  const askBtn = canGen ? `<div class="btns"><button class="btn ghost" data-ask="${mon}">AIに相談する</button><button class="btn ghost" data-paste="${mon}">AIの回答を貼り付ける</button></div>` : "";
   return `<div class="card">${head}${body}${genBtn}${askBtn}</div>`;
 }
 
@@ -969,7 +985,7 @@ function buildConsult(o){
   let block = "";
   if(planDays.length){
     const all = o.purpose!=="next";
-    block = `\n${fmt.split("\n").length+1}. 最後に、予定を次の形式だけで書いた「予定変更」ブロック。${all?`${planDays[0]}〜${planDays[planDays.length-1]}の${planDays.length}日分を、変更しない日も含めてすべて書く。`:"次回の練習の日の分だけ書く。"}種類は イージー／リカバリー／ロング／閾値走／インターバル／レースペース／休み のどれか。
+    block = `\n${fmt.split("\n").length+1}. 最後に、予定を次の形式だけで書いた「予定変更」ブロック。このブロックは、そのままコピーして手帳アプリに貼り付けると予定に入ります。コードブロック（\`\`\`）の中に、1日1行で、説明・記号・太字を足さずに書いてください。${all?`${planDays[0]}〜${planDays[planDays.length-1]}の${planDays.length}日分を、変更しない日も含めてすべて書く。`:"次回の練習の日の分だけ書く。"}種類は イージー／リカバリー／ロング／閾値走／インターバル／レースペース／休み のどれか。
 \`\`\`
 予定変更
 YYYY-MM-DD 種類 距離km ペース メモ
@@ -980,6 +996,24 @@ YYYY-MM-DD 種類 距離km ペース メモ
 ${planDays[0]} 休み
 ${planDays[Math.min(2, planDays.length-1)]} イージー 3km 6:50-7:20 会話できる速さで
 \`\`\``;
+  }
+  if(o.purpose==="growth"){
+    const n = fmt.split("\n").length + (block ? 2 : 1);
+    const pf = t.from || addDays(today,-27), pt = t.to || today;
+    block += `\n${n}. 最後に、成長の具合を次の形式だけで書いた「成長メモ」ブロック。このブロックは、そのままコピーして手帳アプリに貼り付けると、表と図で記録できます。コードブロック（\`\`\`）の中に、説明・記号・太字を足さずに書いてください。
+・1行に「項目 | 前の値 → 今の値 単位 | 評価」。評価は 良くなった／変わらない／悪くなった／判断できない のどれか
+・項目は、同じペースでの心拍・同じ心拍でのペース・週間距離・最長距離・最大酸素摂取量 など、データから言えるものだけ。値が分からない項目は書かない（推測で埋めない）
+・「総合 | 5段階の点/5 | ひとこと」と「目標 | 次に目指すこと」（目標は1〜3行）
+\`\`\`
+成長メモ
+期間 ${pf}〜${pt}
+同じペースでの心拍 | 158 → 151 bpm | 良くなった
+同じ心拍でのペース | 5:40 → 5:25 /km | 良くなった
+週間距離 | 18 → 22 km | 良くなった
+総合 | 4/5 | ひとこと
+目標 | 次に目指すこと
+\`\`\`
+（上の数値は書き方の例です。実際のデータから書いてください）`;
   }
   parts.push(`【回答の形式】\n${fmt}${block}`);
   return {text: parts.join("\n\n"), planDays, count: t.entries.length};
@@ -1014,7 +1048,8 @@ function openConsult(o0){
         <div class="small muted">記録 ${c.count}回分が入ります。${c.count?"":"この範囲に記録がありません。"}</div>
       </div>
       <div class="btns"><button class="btn primary" id="cGpt">ChatGPTで開く</button><button class="btn primary" id="cGem">Geminiで開く</button></div>
-      <div class="btns"><button class="btn ghost" id="cCopy">コピー</button>${navigator.share?`<button class="btn ghost" id="cShare">共有</button>`:""}${c.planDays.length?`<button class="btn ghost" id="cPaste">回答を予定に反映</button>`:""}</div>
+      <div class="btns"><button class="btn ghost" id="cCopy">コピー</button>${navigator.share?`<button class="btn ghost" id="cShare">共有</button>`:""}<button class="btn ghost" id="cPaste">AIの回答を貼り付ける</button></div>
+      <div class="small muted">AIの回答が来たら、回答をコピーして「AIの回答を貼り付ける」へ。予定の案は直してからカレンダーに入れられ、成長メモは表と図で残せます。</div>
       <div class="small muted">ChatGPTは文章が入った状態で開きます${long?"（今回は文章が長いので、コピーだけします。開いた画面に貼り付けてください）":""}。Geminiは文章をコピーしてから開くので、入力欄に貼り付けて送ってください。どちらも、開けなかったときはコピー済みの文章を貼り付けて使えます。</div>
       <div class="field"><label for="askTxt">相談用の文章</label><textarea id="askTxt" rows="10" readonly>${esc(c.text)}</textarea></div>`, ()=>{
       const re = (k, v) => { o[k] = v; draw(); };
@@ -1065,30 +1100,79 @@ function parsePlanBlock(text){
 }
 
 function openPaste(mon){ openPasteDays([...Array(7)].map((_,i)=>addDays(mon,7+i)), mon); }
-/* AIの回答の「予定変更」を予定に反映する。days：書いてもらった日（それ以外の日付は件数を知らせる）、mon：週の相談のときその週 */
+/* AIの回答を貼り付けて取り込む。
+   ・「予定変更」の行 → 予定の案として表に出し、日付・種類・距離・ペース・メモを自分で直してから予定に入れる
+   ・「成長メモ」ブロック → 表と図で見せ、保存すると記録タブの「AIの成長メモ」に残る
+   days：相談した範囲の日付（範囲外の日付があれば知らせる）、mon：週の相談のときその週 */
+const TYPE_KEYS = ["easy","recovery","long","threshold","interval","race","rest"];
 function openPasteDays(days, mon){
-  const next = new Set(days);
-  openSheet(`<h3>AIの回答を予定に反映</h3>
-    <div class="small muted">AIの回答をまるごと貼り付けてください。「予定変更」の行（日付・種類・距離・ペース）を読み取ります。</div>
-    <div class="field"><label for="pasteTxt">回答</label><textarea id="pasteTxt" rows="8" placeholder="${next.values().next().value} イージー 3km 6:50-7:20 会話できる速さで"></textarea></div>
-    <button class="btn ghost" id="pasteRead">読み取る</button>
+  const range = new Set(days||[]);
+  openSheet(`<div class="row between"><h3>AIの回答を取り込む</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
+    <div class="small muted">AIの回答をまるごと貼り付けてください。「予定変更」の行は予定の案に、「成長メモ」は表と図にします。予定はカレンダーに入れる前に、ここで直せます。</div>
+    <div class="field"><label for="pasteTxt">回答</label><textarea id="pasteTxt" rows="7" placeholder="予定変更&#10;${days&&days[0]||logicalToday()} イージー 5km 6:30-6:50 会話できる速さで"></textarea></div>
+    <div class="btns"><button class="btn ghost" id="pasteClip">コピーした回答を貼り付ける</button><button class="btn primary" id="pasteRead">読み取る</button></div>
     <div id="pastePrev"></div>`, ()=>{
-    $("pasteRead").onclick = ()=>{
-      const items = parsePlanBlock($("pasteTxt").value);
+    const clip = $("pasteClip");
+    if(!(navigator.clipboard && navigator.clipboard.readText)) clip.hidden = true;
+    clip.onclick = async()=>{ try{ $("pasteTxt").value = await navigator.clipboard.readText(); read(); }catch(e){ toast("貼り付けできませんでした。入力欄を長押しして貼り付けてください"); } };
+    $("pasteRead").onclick = ()=>read();
+    function read(){
+      const text = $("pasteTxt").value;
+      const items = parsePlanBlock(text), growth = RunAI.parseGrowthBlock(text);
       const area = $("pastePrev");
-      if(!items.length){ area.innerHTML = `<div class="note">予定の行が見つかりませんでした。「2026-11-04 イージー 3km 6:50-7:20」のような行が入っているか確認してください。</div>`; return; }
-      const outside = items.filter(p=>!next.has(p.date)).length;
-      area.innerHTML = `<div class="card">${items.map(p=>{ const t = TYPES[p.type]; const cur = DB.plans[p.date];
-        return `<div class="prop"><b class="num">${mdw(p.date)}</b><div><div class="small muted">現在：${cur?(TYPES[cur.type]||TYPES.easy).label+(cur.distanceKm?" "+cur.distanceKm+"km":""):"なし"}</div><div><span class="tag ${t.cls}">${t.label}</span> <span class="num">${p.distanceKm?p.distanceKm+"km":""} ${p.durationMin?p.durationMin+"分":""} ${esc(p.pace)}</span></div>${p.note?`<div class="small muted">${esc(p.note)}</div>`:""}</div></div>`; }).join("")}</div>
-        ${outside?`<div class="note small">相談した範囲（${md(days[0])}〜${md(days[days.length-1])}）以外の日付が${outside}件あります。そのまま反映します。</div>`:""}
-        <button class="btn primary" id="pasteApply">この内容で予定を変更</button>`;
-      $("pasteApply").onclick = ()=>{
-        items.forEach(p=>{ if(p.type==="rest") delete DB.plans[p.date]; else DB.plans[p.date] = {date:p.date,type:p.type,distanceKm:p.distanceKm,durationMin:p.durationMin,pace:p.pace,note:p.note,source:"ai",updatedAt:jstNowText()}; });
-        if(mon && DB.weeks[mon]) DB.weeks[mon].proposalStatus = "dismissed";
-        persist(); closeSheet(); S.tab="cal"; const f = fromKey(items[0].date); S.view={y:f.getUTCFullYear(),m:f.getUTCMonth()}; S.sel=items[0].date; render(); toast("予定に反映しました");
+      if(!items.length && !growth){ area.innerHTML = `<div class="note">「予定変更」の行も「成長メモ」も見つかりませんでした。「2026-11-04 イージー 3km 6:50-7:20」のような行か、「成長メモ」で始まるまとまりが入っているか確認してください。</div>`; return; }
+      let html = "";
+      if(items.length){
+        const outside = range.size ? items.filter(p=>!range.has(p.date)).length : 0;
+        html += `<div class="sec-h"><h2>予定の案</h2><span class="sub">${items.length}日分・直してから入れられます</span></div>
+          <div class="card" id="planEdit">${items.map((p,i)=>planRowHtml(p,i)).join("")}
+          <button class="btn ghost sm" id="planAdd">行を足す</button></div>
+          ${outside?`<div class="note small">相談した範囲（${md(days[0])}〜${md(days[days.length-1])}）以外の日付が${outside}件あります。</div>`:""}
+          <button class="btn primary" id="pasteApply">この内容で予定に入れる</button>`;
+      }
+      if(growth){
+        html += `<div class="sec-h" style="margin-top:8px"><h2>成長メモ</h2></div><div class="card">${RunAI.growthCardHtml(growth)}
+          <div class="field"><label for="gAi">使ったAI</label><select id="gAi"><option>ChatGPT</option><option>Gemini</option><option>その他</option></select></div>
+          <button class="btn primary" id="gSave">成長メモとして保存</button></div>`;
+      }
+      area.innerHTML = html;
+      if(items.length){
+        let n = items.length;
+        $("planAdd").onclick = ()=>{ const last = [...document.querySelectorAll("#planEdit .planrow input[type=date]")].map(x=>x.value).sort().pop() || logicalToday(); $("planAdd").insertAdjacentHTML("beforebegin", planRowHtml({date:addDays(last,1), type:"easy", distanceKm:null, pace:"", note:""}, n++)); };
+        $("planEdit").addEventListener("click", e=>{ const d = e.target.closest("[data-row-del]"); if(d) d.closest(".planrow").remove(); });
+        $("planEdit").addEventListener("change", e=>{ if(e.target.matches("input[type=date]")){ const row = e.target.closest(".planrow"); row.querySelector(".cur").innerHTML = curPlanTxt(e.target.value); } });
+        $("pasteApply").onclick = ()=>{
+          const rows = [...document.querySelectorAll("#planEdit .planrow")].map(row=>({
+            date: row.querySelector("input[type=date]").value, type: row.querySelector("select").value,
+            distanceKm: num(row.querySelector(".pkm").value), pace: row.querySelector(".ppace").value.trim().replace(/[’']/g,":").replace(/[〜~]/,"-"), note: row.querySelector(".pnote").value.trim().slice(0,40)
+          })).filter(r=>/^\d{4}-\d\d-\d\d$/.test(r.date));
+          if(!rows.length){ toast("入れる予定がありません"); return; }
+          rows.forEach(p=>{ if(p.type==="rest") delete DB.plans[p.date]; else DB.plans[p.date] = {date:p.date,type:p.type,distanceKm:p.distanceKm,durationMin:null,pace:p.pace,note:p.note,source:"ai",updatedAt:jstNowText()}; });
+          if(mon && DB.weeks[mon]) DB.weeks[mon].proposalStatus = "dismissed";
+          persist(); closeSheet(); S.tab="cal"; const first = rows.map(r=>r.date).sort()[0]; const f = fromKey(first); S.view={y:f.getUTCFullYear(),m:f.getUTCMonth()}; S.sel=first; render(); toast(`予定に入れました（${rows.length}日分）`);
+        };
+      }
+      if(growth) $("gSave").onclick = ()=>{
+        let id = jstNowText().replace(" ","T"); // 同じ分に2つ保存しても上書きしないよう、重なったら番号を足す
+        for(let n=2; DB.insights[id]; n++) id = `${jstNowText().replace(" ","T")}-${n}`;
+        DB.insights[id] = {...growth, savedAt: jstNowText(), ai: $("gAi").value};
+        persist(); closeSheet(); S.tab = "log"; render(); toast("成長メモを保存しました");
+        const el = $("insightSec"); if(el) el.scrollIntoView({block:"start"});
       };
-    };
+    }
   });
+}
+const curPlanTxt = d => { const cur = DB.plans[d]; return `今：${cur?(TYPES[cur.type]||TYPES.easy).label+(cur.distanceKm?" "+cur.distanceKm+"km":""):"予定なし"}`; };
+function planRowHtml(p, i){
+  return `<div class="planrow">
+    <div class="row between" style="gap:8px"><input type="date" value="${esc(p.date)}" aria-label="日付"><span class="small muted cur">${curPlanTxt(p.date)}</span><button class="btn ghost sm" data-row-del="${i}" aria-label="この行を消す">消す</button></div>
+    <div class="planrow-g">
+      <select aria-label="種類">${TYPE_KEYS.map(k=>`<option value="${k}"${k===p.type?" selected":""}>${TYPES[k].label}</option>`).join("")}</select>
+      <input class="pkm" inputmode="decimal" placeholder="km" value="${p.distanceKm??""}" aria-label="距離km">
+      <input class="ppace" placeholder="ペース 6:30-6:50" value="${esc(p.pace||"")}" aria-label="ペース">
+    </div>
+    <input class="pnote" placeholder="メモ" value="${esc(p.note||"")}" aria-label="メモ">
+  </div>`;
 }
 
 /* ---------- backup ---------- */
@@ -1107,6 +1191,7 @@ function mergeData(d){
   for(const [k,v] of Object.entries(d.plans)){ const cur = DB.plans[k]; if(!cur || String(v.updatedAt||"") >= String(cur.updatedAt||"")) DB.plans[k] = v; }
   for(const [k,v] of Object.entries(d.weeks||{})){ if(!DB.weeks[k]) DB.weeks[k] = v; }
   for(const [k,v] of Object.entries(d.body||{})) DB.body[k] = {...(DB.body[k]||{}), ...v};
+  for(const [k,v] of Object.entries(d.insights||{})) if(!DB.insights[k]) DB.insights[k] = v;
   if(d.profile && !DB.profile) DB.profile = d.profile;
   persist(); render();
   return Object.keys(DB.runs).length - before;
@@ -1114,7 +1199,7 @@ function mergeData(d){
 function importData(file){
   const fr = new FileReader();
   fr.onload = ()=>{ try{ const d = JSON.parse(fr.result); if(!d || typeof d.runs!=="object" || typeof d.plans!=="object") throw 0;
-    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, deleted:d.deleted||{}, profile:d.profile||null, profileMtime:d.profileMtime??null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()};
+    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, insights:d.insights||{}, deleted:d.deleted||{}, profile:d.profile||null, profileMtime:d.profileMtime??null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()};
     // 同期中は「読み込んだファイルにない記録」を削除扱いにしない（ほかの端末の記録を消さないため）。読み込んだ内容は送る
     if(window.RunSync) RunSync.adopt(DB);
     persist(true); render(); toast("データを読み込みました"); }
@@ -1233,7 +1318,7 @@ document.addEventListener("click", e=>{
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
-  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-trend],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-consult-log],.tab");
+  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-trend],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-consult-log],[data-answer-paste],[data-insight-del],.tab");
   if(!t) return;
   if(t.dataset.trend!=null){ UI.trendDays = +t.dataset.trend; saveUI(); render(); return; }
   if(t.dataset.cmpToggle){ S.cmp = S.cmp ? null : []; render(); return; }
@@ -1241,6 +1326,8 @@ document.addEventListener("click", e=>{
   if(t.dataset.similar){ openSimilar(t.dataset.similar); return; }
   if(t.dataset.closeSheet){ closeSheet(); return; }
   if(t.dataset.consult){ if(consultCtx) openConsult(consultCtx); return; }
+  if(t.dataset.answerPaste){ openPasteDays([], null); return; }
+  if(t.dataset.insightDel){ const b = t; if(b.dataset.armed){ delete DB.insights[b.dataset.insightDel]; persist(); render(); toast("成長メモを消しました"); } else { b.dataset.armed = "1"; b.textContent = "もう一度押すと消す"; } return; }
   if(t.dataset.consultRun){ openConsult({scope:"run", id:t.dataset.consultRun, purpose:"review"}); return; }
   if(t.dataset.consultLog!=null){ const d = +t.dataset.consultLog, to = logicalToday(); const first = Object.values(DB.runs).map(r=>r.date).sort()[0] || to; openConsult({scope:"period", from: d ? addDays(to, -(d-1)) : first, to, purpose:"growth"}); return; }
   if(t.dataset.run && S.cmp && S.tab==="log"){

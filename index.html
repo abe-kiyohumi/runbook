@@ -211,6 +211,26 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
 .runitem.picked .pick{background:var(--accent);border-color:var(--accent)}
 .cmpbar{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border-radius:var(--r);padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.14)}
 details summary{cursor:pointer;color:var(--muted)}
+/* AIの回答の取り込み・成長メモ */
+.planrow{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.planrow:first-child{border-top:0;padding-top:0}
+.planrow input,.planrow select{font:inherit;font-size:14px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);min-width:0}
+.planrow-g{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1.4fr);gap:6px}
+.planrow .cur{flex:1;text-align:right}
+.growth{display:flex;flex-direction:column;gap:10px}
+.gtable td{vertical-align:middle}
+.gtable td:first-child{min-width:6.5em}
+.gtable .chgcell{min-width:84px}
+.chg{display:flex;flex-direction:column;gap:3px}
+.chgd{font-size:12px;white-space:nowrap}
+.chgd small{font-size:10px}
+.chgbar{display:block;height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden}
+.chgbar i{display:block;height:100%;border-radius:3px}
+.gbadge{display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:700;white-space:nowrap}
+.gmeter{display:flex;gap:4px}
+.gmeter i{width:22px;height:10px;border-radius:3px;background:var(--surface-2)}
+.gmeter i.on{background:var(--accent)}
+.ggoals ul{margin:4px 0 0;padding-left:1.2em;font-size:13px}
 </style>
 </head>
 <body>
@@ -247,6 +267,7 @@ details summary{cursor:pointer;color:var(--muted)}
 <script src="ocr.js"></script>
 <script src="sync.js"></script>
 <script src="viz.js"></script>
+<script src="ai.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
