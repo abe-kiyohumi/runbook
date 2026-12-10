@@ -109,7 +109,36 @@ function toMarkdown(s, title){
   return lines.join("\n");
 }
 
-const api = {FIELDS, toSec, normTruth, scoreCase, summarize, toMarkdown};
+/* ---------- アプリの記録を正解として使う ---------- */
+// 記録（DB.runs の1件）から、採点に使う項目だけを取り出す。値のない項目は入れない（採点しない）
+function truthFromRun(r){
+  const t = {};
+  if(!r) return t;
+  for(const f of FIELDS){
+    const v = r[f.key];
+    if(v==null || v==="") continue;
+    if(f.list){ if(Array.isArray(v) && v.length) t[f.key] = v.slice(); continue; }
+    if(f.zones){ if(v && ZONES.every(k=>typeof v[k]==="number")) t[f.key] = {...v}; continue; }
+    t[f.key] = v;
+  }
+  return t;
+}
+const startMs = s => { const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(String(s||"")); return m ? Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5]) : null; };
+// 読み取った開始日時から、同じランの記録を探す。同じ日時がなければ10分以内でいちばん近いもの。戻り値：[id, 記録] か null
+function findRun(runs, startAt){
+  const t = startMs(startAt);
+  if(t==null) return null;
+  let best = null, bestD = Infinity;
+  for(const [id, r] of Object.entries(runs||{})){
+    const u = startMs(r && r.startAt);
+    if(u==null) continue;
+    const d = Math.abs(u - t);
+    if(d < bestD){ best = [id, r]; bestD = d; }
+  }
+  return best && bestD <= 10*60e3 ? best : null;
+}
+
+const api = {FIELDS, ZONES, toSec, normTruth, scoreCase, summarize, toMarkdown, truthFromRun, findRun};
 root.OcrScore = api;
 if(typeof module!=="undefined") module.exports = api;
 })(typeof window!=="undefined" ? window : globalThis);

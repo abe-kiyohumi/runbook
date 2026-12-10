@@ -6,55 +6,87 @@
 <meta name="robots" content="noindex">
 <title>スクショ読み取りの測定（ランニング手帳）</title>
 <style>
-  :root{color-scheme:light dark;--ink:#1d2421;--muted:#6b756f;--line:#d9dfdb;--bg:#f4f6f5;--card:#fff;--accent:#14966b;--warn-soft:#fdf1dd}
-  @media (prefers-color-scheme:dark){:root{--ink:#e6ebe8;--muted:#9aa5a0;--line:#2f3633;--bg:#141816;--card:#1c211f;--warn-soft:#3a2c12}}
+  :root{color-scheme:light dark;--ink:#1d2421;--muted:#6b756f;--line:#d9dfdb;--bg:#f4f6f5;--card:#fff;--accent:#14966b;--warn:#c77a12;--warn-soft:#fdf1dd;--bad:#c9413a}
+  @media (prefers-color-scheme:dark){:root{--ink:#e6ebe8;--muted:#9aa5a0;--line:#2f3633;--bg:#141816;--card:#1c211f;--warn:#e9a440;--warn-soft:#3a2c12;--bad:#ef7a72}}
   body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Hiragino Sans",sans-serif}
   main{max-width:720px;margin:0 auto;padding:16px}
   h1{font-size:20px;margin:4px 0 12px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
-  .small{font-size:13px}.muted{color:var(--muted)}
-  .note{background:var(--warn-soft);border-radius:10px;padding:10px 12px;font-size:13px}
+  .small{font-size:13px}.muted{color:var(--muted)}.bad{color:var(--bad)}
+  .note{background:var(--warn-soft);border-radius:10px;padding:10px 12px;font-size:13px;margin:8px 0}
   label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-top:8px}
-  select,input[type=file],textarea{font:inherit;font-size:16px;width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--card);color:var(--ink)}
+  label.radio{display:flex;gap:8px;align-items:flex-start;font-size:15px;color:var(--ink);font-weight:600;margin:8px 0}
+  select,input,textarea{font:inherit;font-size:16px;width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--card);color:var(--ink)}
+  input[type=radio]{width:auto;margin-top:5px}
   textarea{font-size:12px;font-family:ui-monospace,Menlo,monospace}
   .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-  button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px;width:100%;margin-top:10px;background:var(--accent);color:#fff}
-  button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+  .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  button,.btn{display:block;font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px;width:100%;margin-top:10px;background:var(--accent);color:#fff;text-align:center;box-sizing:border-box;cursor:pointer}
+  button.ghost,.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+  button.mini{display:inline-block;width:auto;padding:4px 10px;margin:0;font-size:12px}
   button:disabled{opacity:.5}
+  .case{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:10px}
+  .case-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  details summary{cursor:pointer;font-size:13px;font-weight:700;margin-top:8px}
+  .ok{color:var(--accent)}
   ul{padding-left:20px;margin:6px 0}
+  [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
   <h1>スクショ読み取りの測定</h1>
-  <div class="note">選んだ画像と正解ファイルは、この端末の中だけで読みます。どこにも送りません。<br>結果の表は件数と割合だけなので、プルリクエストに貼れます。<b>「読み取った文字を保存」で作るファイルには実際の値が入るので、共有しないでください。</b></div>
+  <div class="note">選んだ画像と記録は、この端末の中だけで使います。どこにも送りません。結果の表には件数と割合だけが入るので、Issue やプルリクエストに貼れます。<b>「読み取った文字を保存」で作るファイルには実際の値が入るので、共有しないでください。</b></div>
 
   <div class="card">
-    <b>1. 素材を選ぶ</b>
-    <div class="small muted">スクショ（画像）と正解ファイル（<code>名前.json</code>）をまとめて選びます。画像は、正解ファイルと同じ名前か、その名前で始まるもの（<code>case01.png</code>、<code>case01-2.png</code> など）が1件分として扱われます。書き方は README を見てください。</div>
+    <b>1. 正解の決め方</b>
+    <label class="radio"><input type="radio" name="mode" value="records" checked><span>アプリの記録を正解にする（おすすめ）<br><span class="small muted">保存前にスクショと見比べて直してきた記録を、正解として使います。iPhoneだけでできます。</span></span></label>
+    <label class="radio"><input type="radio" name="mode" value="json"><span>正解ファイル（JSON）を使う<br><span class="small muted">パソコンで正解ファイルを作る方法です（README を参照）。</span></span></label>
+  </div>
+
+  <!-- アプリの記録を正解にする -->
+  <div class="card" id="recMode">
+    <b>2. スクショを1回分ずつ追加する</b>
+    <div id="recInfo" class="small"></div>
+    <div class="small muted">ラン1回分のスクショ（全体と、拡大した部分など。1枚でもよい）をまとめて選びます。5〜10回分あると目安になります。</div>
+    <label class="btn ghost" for="addCase">＋ 1回分のスクショを追加<input type="file" id="addCase" multiple accept="image/*" hidden></label>
+    <div id="caseList"></div>
+  </div>
+
+  <!-- 正解ファイル（JSON）を使う -->
+  <div class="card" id="jsonMode" hidden>
+    <b>2. 素材を選ぶ</b>
+    <div class="small muted">スクショ（画像）と正解ファイル（<code>名前.json</code>）をまとめて選びます。画像は、正解ファイルと同じ名前か、その名前で始まるもの（<code>case01.png</code>、<code>case01-2.png</code> など）が1件分として扱われます。</div>
     <label for="files">素材</label>
     <input type="file" id="files" multiple accept="image/*,.json,application/json">
     <div id="cases" class="small"></div>
   </div>
 
   <div class="card">
-    <b>2. 読み取りの設定</b>
-    <div class="small muted">最初は既定のまま測ると、今のアプリと同じ結果（基準）になります。設定を1つずつ変えて比べてください。</div>
+    <b>3. 読み取りの設定</b>
+    <div class="small muted">最初は既定のまま測ると、今のアプリと同じ結果（基準）になります。そのあと設定を1つずつ変えて、同じ素材で測り直して比べてください。</div>
     <div class="grid">
       <div><label for="langs">言語</label><select id="langs"><option value="jpn,eng" selected>日本語＋英語（既定）</option><option value="eng">英語のみ</option><option value="jpn">日本語のみ</option></select></div>
       <div><label for="psmBody">本文の分割</label><select id="psmBody"><option value="3" selected>3（既定）</option><option value="4">4</option><option value="6">6</option><option value="11">11</option></select></div>
       <div><label for="psmBar">km毎バーの分割</label><select id="psmBar"><option value="7" selected>7（既定）</option><option value="8">8</option><option value="13">13</option></select></div>
     </div>
-    <button id="run" disabled>測定する</button>
+    <button id="run" disabled>読み取って測る</button>
     <div id="prog" class="small muted"></div>
   </div>
 
+  <div class="card" id="review" hidden>
+    <b>4. 正解を確認する</b>
+    <div class="small">各回の「正解の確認・修正」を開いて、<b>スクショと見比べてください</b>。違う欄は直し、スクショに出ていない項目は空欄にします。空欄の項目は採点しません。</div>
+    <div class="small muted">ここで確認した正解は、このページを開いている間は覚えています。設定を変えて測り直すときは、確認し直す必要はありません。</div>
+    <button id="score">確認したので採点する</button>
+  </div>
+
   <div class="card" id="out" hidden>
-    <b>3. 結果</b>
+    <b>5. 結果</b>
     <textarea id="md" rows="18" readonly></textarea>
     <button id="copy" class="ghost">表をコピー</button>
     <button id="save" class="ghost">読み取った文字を保存（手元用・共有しない）</button>
-    <div class="small muted">保存したファイル <code>ocr-texts.json</code> を素材フォルダに置くと、パソコンで <code>node tools/ocr-eval/eval-text.js</code> を使い、画像を読み直さずに解析だけを測れます。</div>
+    <div class="small muted">保存したファイル <code>ocr-texts.json</code> は、パソコンで <code>node tools/ocr-eval/eval-text.js</code> を使い、画像を読み直さずに解析だけを測るときに使えます。</div>
   </div>
 </main>
 <script src="../../ocr.js"></script>
@@ -62,14 +94,124 @@
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const base = n => n.replace(/\.[^.]+$/, "");
-let groups = [];
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pad = n => String(n).padStart(2,"0");
+// 秒を「33:30」の形にする。確認画面で入力した文字はそのまま返す
+const secTxt = s => { if(s==null || s==="") return ""; if(typeof s==="string") return s; s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60; return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
+const mode = () => document.querySelector('input[name=mode]:checked').value;
+const opts = () => ({langs: $("langs").value.split(","), psmBody: $("psmBody").value, psmBar: $("psmBar").value});
+const settingText = o => `言語 ${o.langs.join("+")}／本文の分割 ${o.psmBody}／km毎バーの分割 ${o.psmBar}`;
+let texts = {};
 
+document.querySelectorAll('input[name=mode]').forEach(r=>r.onchange = ()=>{
+  $("recMode").hidden = mode()!=="records"; $("jsonMode").hidden = mode()!=="json";
+  $("review").hidden = true; $("out").hidden = true; updateRun();
+});
+
+/* ---------- アプリの記録を正解にする ---------- */
+let runs = {};
+function loadRuns(){
+  try{ const d = JSON.parse(localStorage.getItem("runbook.v1")); runs = (d && d.runs) || {}; }catch(e){ runs = {}; }
+  let last = null;
+  try{ const s = JSON.parse(localStorage.getItem("runbook.sync.v1")); last = s && s.lastSyncAt; }catch(e){}
+  const n = Object.keys(runs).length;
+  const when = last ? new Date(last + 9*3600e3).toISOString().slice(5,16).replace("-","/").replace("T"," ") : null;
+  $("recInfo").innerHTML = n
+    ? `<div class="ok">このブラウザに保存されている記録：${n}件${when?`（最後に同期：${when}）`:""}</div>`
+    : `<div class="note">このブラウザに記録が見つかりません。iPhoneでは、ホーム画面のアプリと Safari は保存場所が別です。<b>Safari でランニング手帳を開いて同期</b>してから、このページを開き直してください。</div>`;
+}
+const runLabel = (id, r) => `${r.date || ""} ${(r.startAt||"").slice(11)} ${r.distanceKm!=null ? r.distanceKm+"km" : ""}`.trim();
+const runOptions = sel => `<option value="auto"${sel==="auto"?" selected":""}>自動（読み取った開始日時で探す）</option>` +
+  Object.entries(runs).sort((a,b)=>String(b[1].startAt||b[1].date).localeCompare(String(a[1].startAt||a[1].date)))
+    .map(([id,r])=>`<option value="${esc(id)}"${sel===id?" selected":""}>${esc(runLabel(id,r))}</option>`).join("");
+
+/* 1回分 = {imgs, sel:"auto"|記録ID, runId, truth（確認済みの正解）, pred, text} */
+let recCases = [];
+$("addCase").onchange = e => {
+  const imgs = [...e.target.files].sort((a,b)=>a.name.localeCompare(b.name, undefined, {numeric:true}));
+  e.target.value = "";
+  if(!imgs.length) return;
+  keepForms();
+  recCases.push({imgs, sel:"auto", runId:null, truth:null, pred:null});
+  drawCases(); updateRun();
+};
+
+// 正解の入力欄
+const FORM = [
+  ["startAt","開始日時（例 2026-12-03 23:10）","text"], ["distanceKm","距離 km","num"], ["durationSec","時間（例 33:30）","time"],
+  ["paceSec","平均ペース（例 6:40）","time"], ["avgHr","平均心拍","num"], ["maxHr","最大心拍","num"], ["calories","kcal","num"],
+  ["steps","歩数","num"], ["cadence","ケイデンス","num"], ["maxCadence","最大ケイデンス","num"], ["strideCm","ストライド cm","num"],
+  ["trainingEffect","効果の評価","num"], ["vo2max","VO2max","num"], ["trainingLoad","トレーニング負荷","num"], ["recoveryHours","回復時間","num"], ["vitality","活力スコア","num"]
+];
+const ZL = {warmup:"ウォームアップ", intensive:"インテンシブ", aerobic:"有酸素", anaerobic:"無酸素", vo2max:"最大酸素"};
+function truthForm(i, t){
+  const v = (k, kind) => kind==="time" ? secTxt(t[k]) : (t[k] ?? "");
+  const z = t.hrZones || {};
+  return `<div class="grid2">${FORM.map(([k,l,kind])=>`<div${k==="startAt"?' style="grid-column:1/-1"':""}><label>${l}</label><input data-c="${i}" data-k="${k}" data-kind="${kind}" value="${esc(v(k,kind))}" ${kind!=="text"?'inputmode="decimal"':""}></div>`).join("")}</div>
+    <label>km毎のペース（空白区切り。例 6:45 6:38）</label><input data-c="${i}" data-k="splits" data-kind="list" value="${esc(Array.isArray(t.splits) ? t.splits.map(secTxt).join(" ") : (t.splits||""))}">
+    <label>心拍ゾーンの時間（5つともあるときだけ採点）</label>
+    <div class="grid">${OcrScore.ZONES.map(k=>`<div><label>${ZL[k]}</label><input data-c="${i}" data-z="${k}" value="${esc(secTxt(z[k]))}" inputmode="decimal"></div>`).join("")}</div>`;
+}
+function readTruth(i){
+  const t = {};
+  document.querySelectorAll(`input[data-c="${i}"][data-k]`).forEach(el=>{
+    const val = el.value.trim(); if(!val) return;
+    t[el.dataset.k] = el.dataset.kind==="num" ? Number(val) : val;
+  });
+  const z = {};
+  document.querySelectorAll(`input[data-c="${i}"][data-z]`).forEach(el=>{ if(el.value.trim()) z[el.dataset.z] = el.value.trim(); });
+  if(Object.keys(z).length===5) t.hrZones = z;
+  return t;
+}
+// 描き直す前に、確認画面で入力中の値を正解に写しておく（ほかの回を操作しても修正が消えないように）
+function keepForms(){
+  recCases.forEach((c,i)=>{ if(c.truth && document.querySelector(`input[data-c="${i}"]`)) c.truth = readTruth(i); });
+}
+// 描き直すだけ。入力中の値は、各操作の前に keepForms() で写しておく
+function drawCases(){
+  $("caseList").innerHTML = recCases.map((c,i)=>{
+    const r = c.runId ? runs[c.runId] : null;
+    let status = "";
+    if(c.pred && !r) status = `<div class="small bad">この回の記録が見つかりませんでした（開始日時が読めないか、アプリに記録がない）。下の一覧から選んでください。選ばなければ採点しません。</div>`;
+    else if(r) status = `<div class="small ok">記録：${esc(runLabel(c.runId, r))}</div>` + ((r.healthId || r.source==="health") ? `<div class="note">この記録には、ヘルスケアから取り込んだ値が入っています。心拍などがスクショの表示と違うことがあるので、スクショに合わせて直してください。</div>` : "");
+    return `<div class="case"><div class="case-head"><b>${i+1}回目</b><span class="small muted">画像${c.imgs.length}枚</span><button class="ghost mini" data-del="${i}">外す</button></div>
+      <label>どの記録のスクショか</label><select data-sel="${i}">${runOptions(c.sel)}</select>
+      ${status}
+      ${r && c.truth ? `<details${c.confirmed?"":" open"}><summary>正解の確認・修正${c.confirmed?"（確認済み）":""}</summary>${truthForm(i, c.truth)}</details>` : ""}</div>`;
+  }).join("");
+}
+$("caseList").addEventListener("click", e=>{
+  const d = e.target.dataset.del;
+  if(d!=null){ keepForms(); recCases.splice(+d,1); drawCases(); updateRun(); }
+});
+$("caseList").addEventListener("change", e=>{
+  const s = e.target.dataset.sel;
+  if(s!=null){
+    keepForms();
+    const c = recCases[+s]; c.sel = e.target.value;
+    if(c.sel !== "auto"){ c.runId = c.sel; c.truth = OcrScore.truthFromRun(runs[c.sel]); c.confirmed = false; }
+    else { c.runId = null; c.truth = null; c.confirmed = false; if(c.pred) matchCase(c); }
+    drawCases(); $("out").hidden = true; $("review").hidden = !recCases.some(x=>x.truth);
+  }
+});
+$("caseList").addEventListener("input", e=>{ if(e.target.dataset.c!=null){ const c = recCases[+e.target.dataset.c]; if(c) c.confirmed = false; } });
+function matchCase(c){
+  // 一度確認した回は、設定を変えて読み直しても同じ記録のまま（読み直しで開始日時が読めなくなっても外れないように）
+  if(c.confirmed && c.runId) return;
+  if(c.sel !== "auto"){ if(c.runId !== c.sel){ c.runId = c.sel; c.truth = OcrScore.truthFromRun(runs[c.sel]); c.confirmed = false; } return; }
+  const m = OcrScore.findRun(runs, c.pred && c.pred.startAt);
+  const id = m ? m[0] : null;
+  if(id !== c.runId){ c.runId = id; c.truth = id ? OcrScore.truthFromRun(runs[id]) : null; c.confirmed = false; }
+}
+
+/* ---------- 正解ファイル（JSON）を使う ---------- */
+const base = n => n.replace(/\.[^.]+$/, "");
+let jsonGroups = [];
 $("files").onchange = async e => {
   const files = [...e.target.files];
   const truths = files.filter(f=>/\.json$/i.test(f.name) && f.name!=="ocr-texts.json");
   const images = files.filter(f=>/^image\//.test(f.type) || /\.(png|jpe?g|heic|webp)$/i.test(f.name));
-  groups = [];
+  jsonGroups = [];
   const used = new Set();
   for(const t of truths.sort((a,b)=>a.name.localeCompare(b.name))){
     const name = base(t.name);
@@ -78,47 +220,81 @@ $("files").onchange = async e => {
     imgs.forEach(f=>used.add(f));
     let truth = null;
     try{ truth = JSON.parse(await t.text()); }catch(err){}
-    groups.push({name, imgs, truth});
+    jsonGroups.push({name, imgs, truth});
   }
-  const ok = groups.filter(g=>g.truth && g.imgs.length);
-  const bad = groups.filter(g=>!g.truth || !g.imgs.length);
+  const ok = jsonGroups.filter(g=>g.truth && g.imgs.length), bad = jsonGroups.length - ok.length;
   const orphan = images.filter(f=>!used.has(f)).length;
   $("cases").innerHTML = `<ul><li>測定できる素材：${ok.length}件（画像${ok.reduce((a,g)=>a+g.imgs.length,0)}枚）</li>`
-    + (bad.length ? `<li>正解ファイルが読めないか、画像が見つからない：${bad.length}件</li>` : "")
+    + (bad ? `<li>正解ファイルが読めないか、画像が見つからない：${bad}件</li>` : "")
     + (orphan ? `<li>どの正解ファイルにも当てはまらない画像：${orphan}枚</li>` : "") + `</ul>`;
-  groups = ok;
-  $("run").disabled = !groups.length;
+  jsonGroups = ok;
+  updateRun();
 };
 
-let texts = {};
+/* ---------- 読み取り・採点 ---------- */
+function updateRun(){ $("run").disabled = mode()==="records" ? !recCases.length : !jsonGroups.length; }
+let lastTimes = [], lastSetting = "";
+async function readAll(list){
+  const o = opts(); lastSetting = settingText(o); lastTimes = []; texts = {};
+  for(let i=0;i<list.length;i++){
+    const c = list[i];
+    c.pred = await RunOcr.ocrScreenshots(c.imgs, (fi,p)=>{ $("prog").textContent = `${i+1}/${list.length}回目・画像${fi+1}/${c.imgs.length}枚目 ${Math.min(100,p)}%`; }, o);
+    RunOcr.lastResults.forEach(r=>lastTimes.push(r.ms));
+    texts[c.name || `${i+1}回目`] = RunOcr.lastText;
+  }
+}
+function showResult(cases, note){
+  const s = OcrScore.summarize(cases, lastTimes);
+  $("md").value = OcrScore.toMarkdown(s, `スクショ読み取りの精度（${lastSetting}）`) + (note ? `\n\n${note}` : "");
+  $("out").hidden = false; $("out").scrollIntoView({behavior:"smooth"});
+}
+function scoreRecords(){
+  const cases = [];
+  recCases.forEach((c,i)=>{
+    if(!c.runId || !c.pred) return;
+    if(document.querySelector(`input[data-c="${i}"]`)){ c.truth = readTruth(i); }
+    c.confirmed = true;
+    cases.push(OcrScore.scoreCase(c.pred, c.truth, RunOcr.checkRun(c.pred)));
+  });
+  const skipped = recCases.length - cases.length;
+  drawCases();
+  if(!cases.length){ $("prog").textContent = "採点できる回がありません。記録を選んでください。"; return; }
+  showResult(cases, `正解：アプリに保存した記録を、スクショと見比べて確認したもの。${skipped ? `記録が見つからず採点しなかった回：${skipped}回。` : ""}`);
+}
 $("run").onclick = async () => {
-  const opts = {langs: $("langs").value.split(","), psmBody: $("psmBody").value, psmBar: $("psmBar").value};
-  const setting = `言語 ${opts.langs.join("+")}／本文の分割 ${opts.psmBody}／km毎バーの分割 ${opts.psmBar}`;
-  $("run").disabled = true; $("out").hidden = true; texts = {};
-  const cases = [], times = [];
+  // 読み取りの途中で採点できないよう、確認と結果を隠しておく
+  $("run").disabled = true; $("out").hidden = true; $("review").hidden = true;
+  $("prog").textContent = "読み取っています…";
   try{
-    for(let i=0;i<groups.length;i++){
-      const g = groups[i];
-      const pred = await RunOcr.ocrScreenshots(g.imgs, (fi,p)=>{ $("prog").textContent = `${i+1}/${groups.length}件目・画像${fi+1}/${g.imgs.length}枚目 ${Math.min(100,p)}%`; }, opts);
-      RunOcr.lastResults.forEach(r=>times.push(r.ms));
-      texts[g.name] = RunOcr.lastText;
-      cases.push(OcrScore.scoreCase(pred, g.truth, RunOcr.checkRun(pred)));
+    if(mode()==="records"){
+      keepForms();
+      loadRuns();
+      await readAll(recCases);
+      recCases.forEach(matchCase);
+      drawCases();
+      const ready = recCases.filter(c=>c.runId);
+      $("prog").textContent = `読み取りが終わりました（記録が見つかった回：${ready.length}/${recCases.length}）。`;
+      if(ready.length && ready.every(c=>c.confirmed)) scoreRecords(); // 確認済みの正解で、設定だけ変えた測り直し
+      else { $("review").hidden = !ready.length; if(ready.length) $("review").scrollIntoView({behavior:"smooth"}); }
+    } else {
+      const list = jsonGroups.map(g=>({...g}));
+      await readAll(list);
+      showResult(list.map(g=>OcrScore.scoreCase(g.pred, g.truth, RunOcr.checkRun(g.pred))));
+      $("prog").textContent = "終わりました。";
     }
-    const s = OcrScore.summarize(cases, times);
-    $("md").value = OcrScore.toMarkdown(s, `スクショ読み取りの精度（${setting}）`);
-    $("prog").textContent = "終わりました。";
-    $("out").hidden = false;
   }catch(err){
     $("prog").textContent = "読み取りに失敗しました（初回は文字データの読み込みに通信が必要です）。";
-  }finally{ $("run").disabled = false; }
+  }finally{ updateRun(); }
 };
-$("copy").onclick = async () => { try{ await navigator.clipboard.writeText($("md").value); $("copy").textContent = "コピーしました"; }catch(e){ $("md").select(); } };
+$("score").onclick = () => { scoreRecords(); $("review").hidden = true; };
+$("copy").onclick = async () => { try{ await navigator.clipboard.writeText($("md").value); $("copy").textContent = "コピーしました"; setTimeout(()=>$("copy").textContent = "表をコピー", 1500); }catch(e){ $("md").select(); } };
 $("save").onclick = () => {
   const blob = new Blob([JSON.stringify({savedAt: new Date().toISOString(), texts}, null, 1)], {type:"application/json"});
   const file = new File([blob], "ocr-texts.json", {type:"application/json"});
   if(navigator.canShare && navigator.canShare({files:[file]})){ navigator.share({files:[file]}).catch(()=>{}); return; }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "ocr-texts.json"; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
+loadRuns();
 </script>
 </body>
 </html>
