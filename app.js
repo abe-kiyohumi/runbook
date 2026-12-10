@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.5";
+const APP_VERSION = "2.6";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -76,7 +76,12 @@ const delPlan = k => { delete DB.plans[k]; persist(); };
 const setWeek = (k,d) => { DB.weeks[k] = d; persist(); };
 
 /* ---------- state ---------- */
-const S = { tab:"cal", sel:logicalToday(), view:null };
+const S = { tab:"cal", sel:logicalToday(), view:null, oldWeeks:false };
+/* 画面の表示の好み（週のまとめの開閉）。記録データとは別に、この端末だけに保存する（同期しない） */
+const UI_KEY = "runbook.ui.v1";
+const UI = (()=>{ try{ return JSON.parse(localStorage.getItem(UI_KEY)) || {}; }catch(e){ return {}; } })();
+if(!UI.folded) UI.folded = {};
+const saveUI = () => { try{ localStorage.setItem(UI_KEY, JSON.stringify(UI)); }catch(e){} };
 { const t = fromKey(logicalToday()); S.view = {y:t.getUTCFullYear(), m:t.getUTCMonth()}; }
 
 const runsOn = k => Object.entries(DB.runs).filter(([,r])=>r.date===k).sort((a,b)=>String(a[1].startAt).localeCompare(String(b[1].startAt)));
@@ -142,7 +147,8 @@ function syncCard(){
 function render(){
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected", b.dataset.tab===S.tab));
   $("dowRow").hidden = S.tab!=="cal";
-  $("prev").hidden = $("next").hidden = $("todayBtn").hidden = S.tab!=="cal";
+  $("prev").hidden = $("next").hidden = $("todayBtn").hidden = $("verLabel").hidden = S.tab!=="cal";
+  $("verLabel").textContent = `v${APP_VERSION}`;
   const main = $("main");
   if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = renderCal(); }
   else if(S.tab==="weeks"){ $("monthLabel").textContent = "週のまとめ"; main.innerHTML = renderWeeks(); }
@@ -276,17 +282,26 @@ function renderWeeks(){
   const mons = new Set([cur]);
   Object.values(DB.runs).forEach(r=>mons.add(mondayOf(r.date)));
   Object.keys(DB.weeks).forEach(k=>mons.add(k));
-  const list = [...mons].filter(k=>k<=cur).sort().reverse();
+  const all = [...mons].filter(k=>k<=cur).sort().reverse();
+  // ふだんは今週と先週だけ。それより前は「過去の週を見る」で開く
+  const prev = addDays(cur, -7);
+  const list = S.oldWeeks ? all : all.filter(k=>k>=prev);
+  const older = all.length - all.filter(k=>k>=prev).length;
+  const moreBtn = older ? `<button class="btn ghost" data-old-weeks="1">${S.oldWeeks ? "過去の週を閉じる" : `過去の週を見る（${older}週）`}</button>` : "";
   const planCard = `<div class="card"><div><b>これから4週間の予定</b><div class="small muted">記録とルール（週+10%以内など）から、来週月曜からの予定案を作ります</div></div>
     <button class="btn ghost" data-plan4="1">予定案を作る</button></div>`;
-  return storeNote()+`<div class="section">${planCard}${list.map(weekCard).join("")}</div>
+  return storeNote()+`<div class="section">${planCard}${list.map(weekCard).join("")}${moreBtn}</div>
     <p class="small muted" style="margin-top:14px">月曜の朝5時を過ぎてからアプリを開くと、前の週（月〜日）のまとめと来週の予定の変更候補が自動で作られます。朝5時までのランは前日の記録として扱います。</p>`;
 }
 
 function weekCard(mon){
   const st = weekStats(mon), w = DB.weeks[mon];
   const isCur = mon===mondayOf(logicalToday());
-  const head = `<div class="row between"><b class="num">${md(mon)} 〜 ${md(addDays(mon,6))}</b>${isCur?`<span class="pill">今週</span>`:""}</div>
+  const folded = !!UI.folded[mon];
+  const title = `<button class="foldbtn" data-fold="${mon}" aria-expanded="${!folded}"><span class="chev">${folded?"▸":"▾"}</span><b class="num">${md(mon)} 〜 ${md(addDays(mon,6))}</b>${isCur?`<span class="pill">今週</span>`:""}</button>`;
+  // 閉じているときは、見出しと距離・回数だけ
+  if(folded) return `<div class="card folded">${title}<div class="small muted num">${r1(st.km)} km ・ ${st.runs.length} 回${w && w.proposalStatus==="pending" ? ` ・ <span class="pill warn">変更候補あり</span>` : ""}</div></div>`;
+  const head = `${title}
     <div class="stats">
       <div class="stat"><b class="num">${r1(st.km)}<small style="font-size:11px"> km</small></b><span>予定 ${r1(st.planKm)} km</span></div>
       <div class="stat"><b class="num">${st.runs.length}<small style="font-size:11px"> 回</small></b><span>予定日の実施 ${st.doneDays}/${st.planRuns}</span></div>
@@ -992,7 +1007,7 @@ document.addEventListener("click", e=>{
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
-  const t = e.target.closest("[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],.tab");
+  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],.tab");
   if(!t) return;
   if(t.classList.contains("tab")){ S.tab = t.dataset.tab; render(); window.scrollTo(0,0); return; }
   if(t.dataset.day){ S.sel = t.dataset.day; render(); return; }
@@ -1005,12 +1020,19 @@ document.addEventListener("click", e=>{
   if(t.dataset.plan4){ plan4(); return; }
   if(t.dataset.ask){ openAsk(t.dataset.ask); return; }
   if(t.dataset.paste){ openPaste(t.dataset.paste); return; }
+  if(t.dataset.oldWeeks){ S.oldWeeks = !S.oldWeeks; render(); return; }
+  if(t.dataset.fold){ const k = t.dataset.fold; if(UI.folded[k]) delete UI.folded[k]; else UI.folded[k] = 1; saveUI(); render(); return; }
   if(t.dataset.gotoWeeks){ S.tab="weeks"; render(); window.scrollTo(0,0); return; }
 });
 document.addEventListener("change", e=>{
   if(e.target.id==="importFile" && e.target.files[0]) importData(e.target.files[0]);
   if(e.target.id==="hkFile" && e.target.files[0]){ const f = e.target.files[0]; e.target.value = ""; healthImport(f, +$("hkSince").value); }
 });
+/* 下のほうまでスクロールしたら、上に戻るボタンを出す */
+const toTop = $("toTop");
+const onScroll = () => { toTop.hidden = window.scrollY < 600; };
+window.addEventListener("scroll", onScroll, {passive:true});
+toTop.onclick = () => window.scrollTo({top:0, behavior:"smooth"});
 $("fab").onclick = ()=>openNewRun(S.tab==="cal"?S.sel:logicalToday());
 $("prev").onclick = ()=>{ S.view.m--; if(S.view.m<0){S.view.m=11;S.view.y--;} render(); };
 $("next").onclick = ()=>{ S.view.m++; if(S.view.m>11){S.view.m=0;S.view.y++;} render(); };
