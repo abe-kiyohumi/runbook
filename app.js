@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.4";
+const APP_VERSION = "2.5";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -62,9 +62,13 @@ if(!DB){
   persist();
 }
 if(!DB.body) DB.body = {};
-function persist(){
+if(!DB.deleted) DB.deleted = {};
+/* 保存。fromSync=true は同期で取り込んだ内容の保存（この端末での変更として数えない） */
+function persist(fromSync){
+  if(!fromSync && window.RunSync) RunSync.onPersist(DB); // 変わった記録に更新時刻、消えた記録に削除の印を付ける
   try{ localStorage.setItem(STORE_KEY, JSON.stringify(DB)); storageOK = true; }catch(e){ storageOK = false; }
 }
+if(window.RunSync) RunSync.init({getDB:()=>DB, save:()=>persist(true), onStatus:()=>updateSyncBar(), onChange:merged=>{ if(merged) render(); else updateSyncBar(); }});
 const setRun = (id,d) => { DB.runs[id] = d; persist(); };
 const delRun = id => { delete DB.runs[id]; persist(); };
 const setPlan = (k,d) => { DB.plans[k] = d; persist(); };
@@ -105,6 +109,36 @@ function hrSuspicious(r){
 
 /* ---------- rendering ---------- */
 const $ = id => document.getElementById(id);
+/* 同期の状態（未送信・エラー）を、画面上部の帯で知らせる */
+function updateSyncBar(){
+  const el = $("syncBar"); if(!el || !window.RunSync) return;
+  const s = RunSync.status();
+  let html = "", cls = "";
+  // 送れなかったときだけ出す（保存直後の、自動で送るまでの数秒間は出さない）
+  if(s.configured && s.error){ cls = s.stopped ? "bad" : "warn"; html = s.stopped ? "同期が止まっています。タップして設定を確認してください" : (s.pending ? "未送信の変更があります。通信できるときに自動で送ります" : "同期できませんでした。タップして確認してください"); }
+  el.hidden = !html; el.className = `syncbar ${cls}`; el.textContent = html;
+}
+function syncCard(){
+  const s = RunSync.status();
+  const when = s.lastSyncAt ? new Date(s.lastSyncAt + 9*3600e3).toISOString().slice(5,16).replace("-","/").replace("T"," ") : null;
+  const stateLine = !s.configured ? `<div class="small muted">今はこの端末の中だけに保存しています。</div>`
+    : `<div class="small">保存先：<b>${esc(s.repo)}</b>（トークン設定済み）</div>
+       <div class="small ${s.error?"":"muted"}">${s.error ? `<span class="pill ${s.stopped?"bad":"warn"}">${s.stopped?"停止中":"未送信あり"}</span> ${esc(s.error.msg)}`
+         : s.pending ? `<span class="pill warn">未送信あり</span> まもなく送ります。` : when ? `最後に同期：${when}` : "まだ同期していません。"}</div>`;
+  const form = `<div class="field"><label for="syncRepo">保存先のリポジトリ</label><input id="syncRepo" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(s.repo)}"></div>
+    <div class="field"><label for="syncToken">トークン${s.hasToken?"（入れ直すときだけ）":""}</label><input id="syncToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…"></div>`;
+  const howto = `<details class="small"><summary>トークンの作り方</summary><ol class="clean-ol">
+    <li>GitHub の Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token</li>
+    <li>Repository access：<b>Only select repositories</b> で <b>runbook_data</b> だけを選ぶ</li>
+    <li>Permissions：Repository permissions の <b>Contents</b> を <b>Read and write</b> にする（ほかは変えない）</li>
+    <li>有効期限を選んで作成し、表示されたトークンをコピーしてここに貼る</li></ol>
+    <div>トークンはこの端末の中だけに保存し、バックアップや相談文には入りません。チャット・Issue・メモなど、ほかの場所には貼らないでください。</div></details>`;
+  return `<div class="section" id="syncSection"><div class="card"><b>ほかの端末と同期（GitHub）</b>
+    <div class="small muted">Safari・ホーム画面のアプリ・パソコンで同じデータを使えます。通信できないときもこの端末に保存され、あとで送られます。</div>
+    ${stateLine}${form}${howto}
+    <div class="btns"><button class="btn primary" id="syncSave">${s.configured?"設定を保存して同期":"保存して同期を始める"}</button>${s.configured?`<button class="btn ghost" id="syncNowBtn">今すぐ同期</button>`:""}</div>
+    ${s.configured?`<button class="btn ghost" id="syncOff">この端末で同期をやめる</button>`:""}</div></div>`;
+}
 function render(){
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected", b.dataset.tab===S.tab));
   $("dowRow").hidden = S.tab!=="cal";
@@ -113,6 +147,7 @@ function render(){
   if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = renderCal(); }
   else if(S.tab==="weeks"){ $("monthLabel").textContent = "週のまとめ"; main.innerHTML = renderWeeks(); }
   else { $("monthLabel").textContent = "ランの記録"; main.innerHTML = renderLog(); }
+  updateSyncBar();
 }
 const storeNote = () => storageOK ? "" : `<div class="note bad" style="margin-top:12px">この端末に保存できませんでした。プライベートブラウズを切るか、空き容量を確認してください。</div>`;
 
@@ -216,8 +251,8 @@ function renderLog(){
     <div class="field"><label for="hkSince">取り込む期間</label><select id="hkSince"><option value="30">直近30日</option><option value="90" selected>直近90日</option><option value="365">直近1年</option><option value="0">すべて（時間がかかります）</option></select></div>
     <label class="btn ghost" for="hkFile" style="text-align:center">ファイルを選んで取り込む<input type="file" id="hkFile" accept=".zip,.xml,application/zip,application/xml,text/xml" hidden></label>
     ${DB.healthImportedAt?`<div class="small muted">前回の取り込み：${esc(DB.healthImportedAt)}</div>`:""}</div></div>`;
-  const backup = prof + hk + `<div class="section"><div class="card"><b>バックアップ</b>
-    <div class="small muted">データはこのスマホの中だけに保存されています。機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
+  const backup = (window.RunSync ? syncCard() : "") + prof + hk + `<div class="section"><div class="card"><b>バックアップ</b>
+    <div class="small muted">${window.RunSync && RunSync.status().configured ? "データはこの端末と GitHub（非公開）に保存されています。" : "データはこのスマホの中だけに保存されています。"}機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
     <div class="btns"><button class="btn ghost" id="exportBtn">データを書き出す</button><label class="btn ghost" for="importFile" style="text-align:center">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div></div></div>
     <div class="section"><div class="card"><b>データの引っ越し（Safari ⇄ ホーム画面のアプリ）</b>
     <div class="small muted">iPhoneでは、Safariで開いたときとホーム画面のアプリで開いたときで、保存場所が別々になっています。移したい側で「コピー」、移す先で「貼り付けて取り込む」を押してください。今ある記録は消えず、まとめて1つになります。</div>
@@ -840,7 +875,10 @@ function mergeData(d){
 function importData(file){
   const fr = new FileReader();
   fr.onload = ()=>{ try{ const d = JSON.parse(fr.result); if(!d || typeof d.runs!=="object" || typeof d.plans!=="object") throw 0;
-    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, profile:d.profile||null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()}; persist(); render(); toast("データを読み込みました"); }
+    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, deleted:d.deleted||{}, profile:d.profile||null, profileMtime:d.profileMtime??null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()};
+    // 同期中は「読み込んだファイルにない記録」を削除扱いにしない（ほかの端末の記録を消さないため）。読み込んだ内容は送る
+    if(window.RunSync) RunSync.adopt(DB);
+    persist(true); render(); toast("データを読み込みました"); }
     catch(e){ toast("このファイルは読み込めません"); } };
   fr.readAsText(file);
 }
@@ -929,6 +967,28 @@ async function healthImport(file, days){
 /* ---------- events ---------- */
 document.addEventListener("click", e=>{
   if(e.target.id==="exportBtn"){ exportData(); return; }
+  if(e.target.id==="syncSave"){
+    const err = RunSync.configure($("syncRepo").value, $("syncToken").value);
+    if(err){ toast(err); return; }
+    $("syncToken").value = ""; toast("同期しています…");
+    RunSync.syncNow().then(r=>{ render(); toast(r.ok ? "同期しました" : RunSync.status().error.msg); });
+    return;
+  }
+  if(e.target.id==="syncNowBtn"){
+    toast("同期しています…");
+    RunSync.syncNow({manual:true}).then(r=>{ render(); toast(r.ok ? "同期しました" : RunSync.status().error.msg); });
+    return;
+  }
+  if(e.target.id==="syncOff"){
+    openSheet(`<h3>この端末で同期をやめますか？</h3>
+      <div class="small">この端末からトークンを消し、GitHub との同期を止めます。この端末の記録と、GitHub に保存済みのデータはどちらも消えません。もう一度使うときは、トークンを入れ直してください。</div>
+      <div class="btns"><button class="btn danger" id="syncOffYes">同期をやめる</button><button class="btn ghost" id="syncOffNo">戻る</button></div>`, ()=>{
+      $("syncOffNo").onclick = closeSheet;
+      $("syncOffYes").onclick = ()=>{ RunSync.disconnect(); closeSheet(); render(); toast("この端末での同期をやめました"); };
+    });
+    return;
+  }
+  if(e.target.id==="syncBar"){ S.tab = "log"; render(); const el = $("syncSection"); if(el) el.scrollIntoView({block:"start"}); return; }
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
@@ -956,7 +1016,13 @@ $("prev").onclick = ()=>{ S.view.m--; if(S.view.m<0){S.view.m=11;S.view.y--;} re
 $("next").onclick = ()=>{ S.view.m++; if(S.view.m>11){S.view.m=0;S.view.y++;} render(); };
 $("todayBtn").onclick = ()=>{ const t = fromKey(logicalToday()); S.view={y:t.getUTCFullYear(),m:t.getUTCMonth()}; S.sel=logicalToday(); render(); };
 document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeSheet(); });
-document.addEventListener("visibilitychange", ()=>{ if(!document.hidden){ maybeAuto(); render(); } });
+/* 起動時・画面に戻ったときは、先にほかの端末の変更を取り込んでから週のまとめを作る（同じ週のまとめを二重に作らないため） */
+function refresh(){
+  const go = ()=>{ maybeAuto(); render(); };
+  if(window.RunSync && RunSync.status().configured && !RunSync.status().stopped) RunSync.syncNow().finally(go); else go();
+}
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) refresh(); });
+window.addEventListener("online", ()=>{ if(window.RunSync) RunSync.schedule(0); });
 
 /* 画面の上で下に引っぱると更新 */
 (()=>{
@@ -976,7 +1042,7 @@ document.addEventListener("visibilitychange", ()=>{ if(!document.hidden){ maybeA
   });
 })();
 
-maybeAuto();
 render();
+refresh();
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 if(typeof module!=="undefined") module.exports = {analyzeWeek, buildWeek, logicalDateOf, buildConsultText, parsePlanBlock, planHealth, applyHealth};

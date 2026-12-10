@@ -116,6 +116,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .pill.warn{background:var(--warn-soft);color:var(--warn)} .pill.bad{background:var(--bad-soft);color:var(--bad)} .pill.ok{background:var(--accent-soft);color:var(--accent)}
 .note{border-radius:10px;padding:10px 12px;font-size:13px;background:var(--warn-soft);color:var(--ink)}
 .note.bad{background:var(--bad-soft)}
+.syncbar{display:block;width:100%;border:0;font:inherit;font-size:12px;font-weight:700;padding:6px 16px;text-align:center;cursor:pointer}
+.syncbar.warn{background:var(--warn-soft);color:var(--warn)} .syncbar.bad{background:var(--bad-soft);color:var(--bad)}
+.syncbar[hidden]{display:none}
+.clean-ol{padding-left:20px;margin:6px 0}
 .note.ok{background:var(--accent-soft)}
 ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
 .decl{font-weight:700;font-size:13px;background:var(--surface-2);border-radius:8px;padding:6px 10px}
@@ -176,6 +180,7 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
     <button class="todaybtn" id="todayBtn">今日</button>
     <button class="iconbtn" id="next" aria-label="次の月"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
+  <button class="syncbar" id="syncBar" hidden></button>
   <div class="dow" id="dowRow"><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span><span>日</span></div>
 </header>
 
@@ -196,6 +201,7 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
 
 <script src="health.js"></script>
 <script src="ocr.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
