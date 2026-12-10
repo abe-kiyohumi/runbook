@@ -63,14 +63,16 @@ async function prepImage(file){
         const cw = Math.round(W*0.32), S = 3;
         const bc = document.createElement("canvas"); bc.width = cw*S; bc.height = h*S + 40;
         const bg = bc.getContext("2d"); bg.fillStyle="#fff"; bg.fillRect(0,0,bc.width,bc.height);
-        const bi = bg.createImageData(cw, h), bd = bi.data;
-        for(let yy=0; yy<h; yy++) for(let xx=0; xx<cw; xx++){
-          const sk = ((y+yy)*W + Math.min(W-1, x0+xx))*4, tk = (yy*cw+xx)*4;
-          const lum = d[sk]*0.299+d[sk+1]*0.587+d[sk+2]*0.114;
-          const v = lum > th ? 0 : 255; bd[tk]=bd[tk+1]=bd[tk+2]=v; bd[tk+3]=255;
+        // 先に3倍に拡大してから白黒にする（白黒にしてから拡大すると、' と " の区別がつぶれやすい）
+        const tmp = document.createElement("canvas"); tmp.width=cw; tmp.height=h;
+        tmp.getContext("2d").putImageData(g.getImageData(x0, y, cw, h), 0, 0);
+        bg.imageSmoothingEnabled = true; bg.imageSmoothingQuality = "high"; bg.drawImage(tmp, 0, 20, cw*S, h*S);
+        const bi = bg.getImageData(0, 20, cw*S, h*S), bd = bi.data;
+        for(let k=0; k<bd.length; k+=4){
+          const lum = bd[k]*0.299+bd[k+1]*0.587+bd[k+2]*0.114;
+          const v = lum > th ? 0 : 255; bd[k]=bd[k+1]=bd[k+2]=v; bd[k+3]=255;
         }
-        const tmp = document.createElement("canvas"); tmp.width=cw; tmp.height=h; tmp.getContext("2d").putImageData(bi,0,0);
-        bg.imageSmoothingEnabled = true; bg.drawImage(tmp, 0, 20, cw*S, h*S);
+        bg.putImageData(bi, 0, 20);
         bc._x0 = x0; bc._y = y + cuts[i]; bc._h = h; // 左端・位置・高さ（km毎のバーだけを選ぶため）
         bars.push(bc);
       }
@@ -103,6 +105,7 @@ function findCard(bmp, scale, W, H, pg){
 }
 // バーの文字（例 5'28"）を秒に。「'」が「1」や「7」と読まれることがあるので補正する
 function barPace(t){
+  t = String(t||"").replace(/\//g, "7");   // 「7」を「/」と読み違えることがある
   const ok = (m,x) => (+x<60 && m*60 + +x >= 150 && m*60 + +x <= 900) ? m*60 + +x : null;
   const e = t.match(/(\d{1,2})['’:](\d{2})/); if(e){ const v = ok(+e[1], e[2]); if(v) return v; }
   const d = (t.match(/\d+/g)||[]).join("").slice(0,5);
@@ -115,7 +118,7 @@ async function ocrOne(worker, file, setDone, opts){
   const o = {...DEFAULTS, ...(opts||{})};
   const {pieces, bars, offsets, W} = await prepImage(file);
   setDone(pieces.length + (bars.length ? 1 : 0));
-  await worker.setParameters({tessedit_pageseg_mode: o.psmBody});
+  await worker.setParameters({tessedit_pageseg_mode: o.psmBody, tessedit_char_whitelist: ""});
   let text = "";
   const words = [];
   for(let i=0;i<pieces.length;i++){
@@ -147,7 +150,8 @@ async function ocrOne(worker, file, setDone, opts){
   // km毎ペース：バーの中の文字を1本ずつ読む
   let barText = "";
   if(bars.length){
-    await worker.setParameters({tessedit_pageseg_mode: o.psmBar});
+    // バーの中は数字と ' " だけ（「/」「.」などへの読み違いを防ぐ）
+    await worker.setParameters({tessedit_pageseg_mode: o.psmBar, tessedit_char_whitelist: "0123456789'\""});
     const sp = [];
     // km毎のバーは同じ位置から始まる。左端がそろったいちばん多いまとまりだけを使う（上のカードの色の帯などを除く）
     const groups = [];
@@ -231,7 +235,7 @@ async function readGauge(worker, pieces, offsets, W, box, o){
   const a = await worker.recognize(crop(cx - gw/2, top, gw, gh, 110));
   // 言葉（向上など）：輪に掛からない幅で切り出し、薄い灰色の文字も残して読む（数値の下端が入っても読めるよう、数行として読む）
   const sw = Math.round(0.16*W), b = await worker.recognize(crop(cx - sw/2, box.y0 - offsets[pi] - Math.round(0.17*W), sw, Math.round(0.085*W), 200));
-  await worker.setParameters({tessedit_pageseg_mode: o.psmBody});
+  await worker.setParameters({tessedit_pageseg_mode: o.psmBody, tessedit_char_whitelist: ""});
   const va = parseGauge(a.data.text), vb = parseGauge(b.data.text);
   return {val: va.val, status: vb.status || va.status};
 }
@@ -270,8 +274,16 @@ function mergeOcr(outs){
   const maxN = merged.distanceKm ? Math.ceil(merged.distanceKm)+1 : 99;
   const cands = order.flatMap(o=>[o._barSplits, o.splits]).filter(x=>x && x.length>=2 && x.length<=maxN);
   if(cands.length) merged.splits = cands.sort((a,b)=>b.length-a.length)[0];
+  if(merged.splits) merged.splits = trimPartial(merged.splits, merged.distanceKm);
   if(merged.distanceKm==null && merged.durationSec && merged.paceSec) merged.distanceKm = Math.round(merged.durationSec/merged.paceSec*100)/100;
   return merged;
+}
+/* 最後の1km未満の区間のバー（5.03kmなら最後の0.03km）は、km毎のペースに入れない。
+   距離のkmの整数部分（0.05km未満の端数は切り上げ）より多い本数は落とす */
+function trimPartial(splits, distanceKm){
+  if(!distanceKm || !Array.isArray(splits)) return splits;
+  const full = Math.floor(distanceKm + 0.05);
+  return (full >= 1 && splits.length > full) ? splits.slice(0, full) : splits;
 }
 // アプリの「読み取った文字をコピー」で写した文字から、読み取り直後と同じ結果を作る（測定用）
 function parseRawText(raw){
@@ -660,7 +672,7 @@ function checkRun(r){
   return {issues, fields};
 }
 
-const api = {DEFAULTS, loadTesseract, prepImage, barPace, subtotalsOf, repairSplits, ocrOne, ocrScreenshots, mergeOcr, parseRawText, normalizeOcr, parseMiFitness, parseLayout, parseGauge, groupLines, checkRun, lastText:"", lastResults:[]};
+const api = {DEFAULTS, loadTesseract, prepImage, barPace, subtotalsOf, repairSplits, trimPartial, ocrOne, ocrScreenshots, mergeOcr, parseRawText, normalizeOcr, parseMiFitness, parseLayout, parseGauge, groupLines, checkRun, lastText:"", lastResults:[]};
 root.RunOcr = api;
 if(typeof module!=="undefined") module.exports = api;
 })(typeof window!=="undefined" ? window : globalThis);
