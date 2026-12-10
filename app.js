@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.6";
+const APP_VERSION = "2.7";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -377,12 +377,30 @@ function openPlan(k){
   });
 }
 
+/* トレーニング効果などの表示（記録の詳細・AIへの相談文で共通） */
+const TE_STATUS = ["大幅な向上","向上","維持","回復","僅少","過負荷","なし"];
+const VO2_LEVELS = ["きわめて優秀","優秀","良好","中程度","普通","やや低い","低い"];
+const LOAD_LEVELS = ["非常に高","過度","高","適度","低"];
+const ZONES = [["warmup","ウォームアップ"],["intensive","インテンシブ"],["aerobic","有酸素"],["anaerobic","無酸素"],["vo2max","最大酸素摂取量"]];
+const withLv = (v, lv) => lv ? `${v}（${lv}）` : `${v}`;
+function effectBits(r){
+  return [
+    r.trainingEffect!=null ? `トレーニング効果 有酸素 ${withLv(r.trainingEffect, r.trainingEffectStatus)}` : "",
+    r.trainingEffectAnaerobic!=null ? `無酸素 ${withLv(r.trainingEffectAnaerobic, r.trainingEffectAnaerobicStatus)}` : "",
+    r.vo2max ? `最大酸素摂取量 ${withLv(r.vo2max, r.vo2maxLevel)}` : "",
+    r.trainingLoad!=null ? `トレーニング負荷 ${withLv(r.trainingLoad, r.trainingLoadLevel)}` : "",
+    r.recoveryHours!=null ? `回復 ${r.recoveryHours}時間` : "",
+    r.vitality!=null ? `活力スコア ${r.vitality>0?"+":""}${r.vitality}` : ""
+  ].filter(Boolean);
+}
+// 選択肢にない言葉が読み取られても消えないよう、そのときは選択肢に足して選んでおく
+const selOpts = (list, cur) => `<option value="">—</option>` + (cur && !list.includes(cur) ? [...list, cur] : list).map(v=>`<option${v===cur?" selected":""}>${esc(v)}</option>`).join("");
 function openRun(id){
   const r = DB.runs[id]; if(!r) return;
   const splits = r.splits||[];
   const maxS = Math.max(...splits,1), minS = Math.min(...splits,maxS);
   const zones = r.hrZones||{};
-  const zlist = [["warmup","ウォームアップ"],["intensive","インテンシブ"],["aerobic","有酸素"],["anaerobic","無酸素"],["vo2max","最大酸素摂取量"]];
+  const zlist = ZONES;
   const zTot = zlist.reduce((a,[z])=>a+(zones[z]||0),0);
   openSheet(`<div class="row between"><h3>${mdw(r.date)}のラン</h3><span class="small muted num">${esc(String(r.startAt||"").slice(11,16))} スタート</span></div>
     <div class="kv">
@@ -395,7 +413,7 @@ function openRun(id){
     </div>
     ${splits.length?`<div class="card"><div class="flabel">km毎のペース</div><div class="splits">${splits.map((s,i)=>`<div class="split num"><span>${i+1}</span><div class="bar"><i style="width:${30+70*(maxS-s)/Math.max(1,maxS-minS)}%"></i></div><span>${fmtPace(s)}</span></div>`).join("")}</div></div>`:""}
     ${zTot?`<div class="card"><div class="flabel">心拍ゾーン（Mi Fitness判定）</div><div class="splits">${zlist.filter(([z])=>zones[z]).map(([z,l])=>`<div class="split num" style="grid-template-columns:96px minmax(0,1fr) 48px"><span>${l}</span><div class="bar"><i style="width:${zones[z]/zTot*100}%;background:var(--c-threshold)"></i></div><span>${fmtDur(zones[z])}</span></div>`).join("")}</div><div class="small muted">手首の光学式心拍のため、明らかに外れた値はまとめで除外します。</div></div>`:""}
-    <div class="small muted num">${[r.vo2max?`VO2max ${r.vo2max}`:"", r.trainingLoad?`トレーニング負荷 ${r.trainingLoad}`:"", r.trainingEffect?`効果の評価 ${r.trainingEffect}`:"", r.recoveryHours?`回復 ${r.recoveryHours}時間`:"", r.vitality!=null?`活力スコア ${r.vitality>0?"+":""}${r.vitality}`:"", r.calories?`${r.calories} kcal`:"", r.steps?`${r.steps}歩`:""].filter(Boolean).join(" ・ ")}</div>
+    <div class="small muted num">${[...effectBits(r), r.calories?`${r.calories} kcal`:"", r.steps?`${r.steps}歩`:"", r.bestPaceSec?`最高ペース ${fmtPace(r.bestPaceSec)}`:"", r.maxStrideCm?`最大ストライド ${r.maxStrideCm}cm`:""].filter(Boolean).join(" ・ ")}</div>
     ${feelFields(r)}
     <div class="field"><label for="fMemo">メモ</label><textarea id="fMemo" rows="2">${esc(r.memo||"")}</textarea></div>
     <div class="btns"><button class="btn primary" id="rSave">保存</button><button class="btn ghost" id="rEdit">数値を直す</button><button class="btn danger" id="rDel">削除</button></div>`, sh=>{
@@ -445,13 +463,13 @@ function openNewRun(defDate){
       try{ ex = await RunOcr.ocrScreenshots(files, (i,p)=>{ const t = $("rsTxt"); if(t && p>=0) t.textContent = files.length>1 ? `画像${i+1}/${files.length}を読み取っています ${Math.min(100,p)}%` : `文字を読み取っています ${Math.min(100,p)}%`; }); }
       catch(err){ failed = true; }
       const found = Object.keys(ex).length;
-      openRunForm({...ex, date: logicalDateOf(ex.startAt) || defDate || logicalToday(), _read: failed ? "fail" : found ? "ok" : "none"});
+      openRunForm({...ex, date: logicalDateOf(ex.startAt) || ex.startDate || defDate || logicalToday(), _read: failed ? "fail" : found ? "ok" : "none"});
     };
   });
 }
 
 function openRunForm(r, existingId){
-  const readNote = r._read==="ok" ? `<div class="note ok small">読み取った値を入れました。スクショと見比べて、違うところは直してください。${r.startAt?`朝5時までのランは前日扱いのため、記録する日は「${mdw(r.date)}」にしています。`:"日付と時刻は読み取れなかったので入れてください。"}</div>`
+  const readNote = r._read==="ok" ? `<div class="note ok small">読み取った値を入れました。スクショと見比べて、違うところは直してください。${r.startAt?`朝5時までのランは前日扱いのため、記録する日は「${mdw(r.date)}」にしています。`:r.startDate?`開始時刻が読み取れませんでした。開始時刻を入れてください（夜0時〜朝5時のランは前日の記録になります）。`:"日付と時刻は読み取れなかったので入れてください。"}</div>`
     : r._read==="none" ? `<div class="note small">数値を読み取れませんでした。手で入れてください。</div>`
     : r._read==="fail" ? `<div class="note small">読み取りに失敗しました（初回は通信が必要です）。手で入れてください。</div>` : "";
   openSheet(`<h3>${existingId?"記録を直す":"内容を確認して保存"}</h3>${readNote}
@@ -471,12 +489,18 @@ function openRunForm(r, existingId){
       <div class="field"><label for="fCal">活動 kcal</label><input id="fCal" inputmode="numeric" value="${r.calories??""}"></div>
     </div>
     <div class="field"><label for="fSplits">km毎のペース（例 5:28 5:40 5:51）</label><input id="fSplits" value="${esc((r.splits||[]).map(paceTxt).join(" "))}"></div>
+    <div class="card"><div class="flabel">心拍ゾーンの時間（例 16:44）</div>
+      <div class="grid2">${ZONES.map(([k,l])=>`<div class="field"><label for="fZ_${k}">${l}</label><input id="fZ_${k}" class="zone" value="${r.hrZones && r.hrZones[k]!=null ? fmtDur(r.hrZones[k]) : ""}"></div>`).join("")}</div></div>
     <div class="card"><div class="flabel">効果・回復</div>
       <div class="grid2">
-        <div class="field"><label for="fTE">効果の評価（例 3.6）</label><input id="fTE" inputmode="decimal" value="${r.trainingEffect??""}"></div>
-        <div class="field"></div>
-        <div class="field"><label for="fVO2">最大酸素摂取量 ml/kg/min</label><input id="fVO2" inputmode="decimal" value="${r.vo2max??""}"></div>
+        <div class="field"><label for="fTE">効果 有酸素（例 3.4）</label><input id="fTE" inputmode="decimal" value="${r.trainingEffect??""}"></div>
+        <div class="field"><label for="fTEs">有酸素の評価</label><select id="fTEs">${selOpts(TE_STATUS, r.trainingEffectStatus)}</select></div>
+        <div class="field"><label for="fTEa">効果 無酸素（例 0.3）</label><input id="fTEa" inputmode="decimal" value="${r.trainingEffectAnaerobic??""}"></div>
+        <div class="field"><label for="fTEas">無酸素の評価</label><select id="fTEas">${selOpts(TE_STATUS, r.trainingEffectAnaerobicStatus)}</select></div>
+        <div class="field"><label for="fVO2">最大酸素摂取量</label><input id="fVO2" inputmode="decimal" value="${r.vo2max??""}"></div>
+        <div class="field"><label for="fVO2l">最大酸素摂取量の評価</label><select id="fVO2l">${selOpts(VO2_LEVELS, r.vo2maxLevel)}</select></div>
         <div class="field"><label for="fLoad">トレーニング負荷</label><input id="fLoad" inputmode="numeric" value="${r.trainingLoad??""}"></div>
+        <div class="field"><label for="fLoadl">負荷の程度</label><select id="fLoadl">${selOpts(LOAD_LEVELS, r.trainingLoadLevel)}</select></div>
         <div class="field"><label for="fRec">回復 時間</label><input id="fRec" inputmode="numeric" value="${r.recoveryHours??""}"></div>
         <div class="field"><label for="fVit">活力スコア（例 +28）</label><input id="fVit" inputmode="numeric" value="${r.vitality!=null?(r.vitality>0?"+":"")+r.vitality:""}"></div>
       </div></div>
@@ -492,22 +516,26 @@ function openRunForm(r, existingId){
     const feel = bindFeel(sh, r);
     bindRunCheck(sh, r);
     const rc = $("rawCopy"); if(rc) rc.onclick = async()=>{ try{ await navigator.clipboard.writeText(RunOcr.lastText); toast("コピーしました"); }catch(e){ const t=$("rawTxt"); t.focus(); t.select(); } };
-    const relog = ()=>{ const t = $("fStart").value; const base = String(r.startAt||"").slice(0,10); if(t && base){ const k = logicalDateOf(`${base} ${t}`); if(k) $("fDate").value = k; } };
+    const relog = ()=>{ const t = $("fStart").value; const base = String(r.startAt||"").slice(0,10) || r.startDate || ""; if(t && base){ const k = logicalDateOf(`${base} ${t}`); if(k) $("fDate").value = k; } };
     $("fStart").onchange = relog;
     $("fSave").onclick = ()=>{
       const date = $("fDate").value;
       if(!date){ $("fErr").hidden=false; $("fErr").textContent="記録する日を入れてください。"; return; }
       const dist = num($("fDist").value), dur = parseDur($("fDur").value);
       const t = $("fStart").value;
-      const startDay = String(r.startAt||"").slice(0,10) || date;
+      const startDay = String(r.startAt||"").slice(0,10) || r.startDate || date;
       const splits = $("fSplits").value.split(/[\s,、]+/).map(parseDur).filter(n=>n && n>120 && n<1200);
-      const data = {
+      // 画面にない項目（ヘルスケアのIDなど）は、元の記録の値を残す
+      const base = {...r}; delete base._read; delete base.startDate;
+      const data = {...base,
         date, startAt: t ? `${startDay} ${t}` : (r.startAt||null), distanceKm: dist, durationSec: dur,
         paceSec: parseDur($("fPace").value) || (dist && dur ? Math.round(dur/dist) : (r.paceSec??null)),
         avgHr: num($("fHr").value), maxHr: num($("fMax").value), cadence: num($("fCad").value), strideCm: num($("fStr").value),
         calories: num($("fCal").value), steps: r.steps??null, maxCadence: r.maxCadence??null, splits,
-        hrZones: r.hrZones||null, trainingEffect: num($("fTE").value),
-        vo2max: num($("fVO2").value), trainingLoad: num($("fLoad").value),
+        hrZones: zonesFromForm(), trainingEffect: num($("fTE").value), trainingEffectStatus: $("fTEs").value || null,
+        trainingEffectAnaerobic: num($("fTEa").value), trainingEffectAnaerobicStatus: $("fTEas").value || null,
+        vo2max: num($("fVO2").value), vo2maxLevel: $("fVO2l").value || null,
+        trainingLoad: num($("fLoad").value), trainingLoadLevel: $("fLoadl").value || null,
         recoveryHours: num($("fRec").value), vitality: num(String($("fVit").value).replace(/^\+/,"")),
         type: feel.type, rpe: feel.rpe, fatigue: feel.fatigue, pain: $("fPain").checked, memo: $("fMemo").value.trim(),
         createdAt: r.createdAt || jstNowText()
@@ -523,7 +551,15 @@ function openRunForm(r, existingId){
 /* 読み取った値どうしの食い違いを、保存前の画面で「要確認」として見せる（値は勝手に直さない） */
 const CHK_INPUT = {distanceKm:"fDist", durationSec:"fDur", paceSec:"fPace", avgHr:"fHr", maxHr:"fMax", cadence:"fCad", strideCm:"fStr", splits:"fSplits"};
 // この画面に入力欄がない項目。読み違いなら、記録しないことを選べるようにする
-const CHK_LOCKED = {hrZones:"心拍ゾーン", steps:"歩数", maxCadence:"最大ケイデンス"};
+const CHK_LOCKED = {steps:"歩数", maxCadence:"最大ケイデンス"};
+// 心拍ゾーンの入力欄から。5つとも空なら記録しない
+function zonesFromForm(){
+  const z = {}; let any = false;
+  for(const [k] of ZONES){ const el = $("fZ_"+k); const v = el ? parseDur(el.value) : null; z[k] = v; if(v!=null) any = true; }
+  if(!any) return null;
+  for(const [k] of ZONES) if(z[k]==null) z[k] = 0;
+  return z;
+}
 function bindRunCheck(sh, r){
   const run = ()=>{
     const dist = num($("fDist").value), dur = parseDur($("fDur").value);
@@ -531,10 +567,11 @@ function bindRunCheck(sh, r){
       distanceKm: dist, durationSec: dur, paceSec: parseDur($("fPace").value),
       avgHr: num($("fHr").value), maxHr: num($("fMax").value), cadence: num($("fCad").value), strideCm: num($("fStr").value),
       splits: $("fSplits").value.split(/[\s,、]+/).map(parseDur).filter(n=>n && n>120 && n<1200),
-      hrZones: r.hrZones||null, steps: r.steps??null, maxCadence: r.maxCadence??null
+      hrZones: zonesFromForm(), steps: r.steps??null, maxCadence: r.maxCadence??null
     };
     const res = RunOcr.checkRun(cur);
     Object.entries(CHK_INPUT).forEach(([f,id])=>{ const el = $(id); if(el) el.closest(".field").classList.toggle("chk", !!res.fields[f]); });
+    ZONES.forEach(([k])=>{ const el = $("fZ_"+k); if(el) el.closest(".field").classList.toggle("chk", !!res.fields.hrZones); });
     const box = $("fChk");
     const locked = Object.keys(CHK_LOCKED).filter(f=>res.fields[f] && cur[f]!=null);
     box.hidden = !res.issues.length;
@@ -734,7 +771,7 @@ function runDetail(r){
     `心拍 平均${r.avgHr??"?"}・最大${r.maxHr??"?"}${hrSuspicious(r)?"（手首計測の誤差の可能性あり）":""}／ケイデンス ${r.cadence??"?"}／ストライド ${r.strideCm??"?"}cm`,
     (r.splits||[]).length ? `km毎ペース：${r.splits.map(fmtPace).join(" ")}` : "",
     r.hrZones ? `心拍ゾーン（Mi Fitness）：ウォームアップ${fmtDur(r.hrZones.warmup)||"0"} インテンシブ${fmtDur(r.hrZones.intensive)||"0"} 有酸素${fmtDur(r.hrZones.aerobic)||"0"} 無酸素${fmtDur(r.hrZones.anaerobic)||"0"} 最大${fmtDur(r.hrZones.vo2max)||"0"}` : "",
-    [r.vo2max?`VO2max ${r.vo2max}`:"", r.trainingLoad?`トレーニング負荷 ${r.trainingLoad}`:"", r.trainingEffect?`効果の評価 ${r.trainingEffect}`:"", r.recoveryHours?`回復 ${r.recoveryHours}時間`:"", r.vitality!=null?`活力スコア ${r.vitality>0?"+":""}${r.vitality}`:"", r.calories?`活動 ${r.calories}kcal`:""].filter(Boolean).join("／"),
+    [...effectBits(r), r.calories?`活動 ${r.calories}kcal`:""].filter(Boolean).join("／"),
     `体感強度 ${r.rpe??"未入力"}/10／疲労度 ${r.fatigue??"未入力"}/5／痛み・違和感 ${hasPain(r)?"あり":"なし"}${r.memo?`／メモ：${r.memo}`:""}`
   ].filter(Boolean).join("\n");
 }

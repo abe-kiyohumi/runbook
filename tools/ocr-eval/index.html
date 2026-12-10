@@ -141,7 +141,11 @@ const FORM = [
   ["startAt","開始日時（例 2026-12-03 23:10）","text"], ["distanceKm","距離 km","num"], ["durationSec","時間（例 33:30）","time"],
   ["paceSec","平均ペース（例 6:40）","time"], ["avgHr","平均心拍","num"], ["maxHr","最大心拍","num"], ["calories","kcal","num"],
   ["steps","歩数","num"], ["cadence","ケイデンス","num"], ["maxCadence","最大ケイデンス","num"], ["strideCm","ストライド cm","num"],
-  ["trainingEffect","効果の評価","num"], ["vo2max","VO2max","num"], ["trainingLoad","トレーニング負荷","num"], ["recoveryHours","回復時間","num"], ["vitality","活力スコア","num"]
+  ["trainingEffect","効果 有酸素","num"], ["trainingEffectStatus","有酸素の評価（向上など）","text"],
+  ["trainingEffectAnaerobic","効果 無酸素","num"], ["trainingEffectAnaerobicStatus","無酸素の評価","text"],
+  ["vo2max","VO2max","num"], ["vo2maxLevel","VO2maxの評価（良好など）","text"],
+  ["trainingLoad","トレーニング負荷","num"], ["trainingLoadLevel","負荷の程度（適度など）","text"],
+  ["recoveryHours","回復時間","num"], ["vitality","活力スコア","num"]
 ];
 const ZL = {warmup:"ウォームアップ", intensive:"インテンシブ", aerobic:"有酸素", anaerobic:"無酸素", vo2max:"最大酸素"};
 function truthForm(i, t){

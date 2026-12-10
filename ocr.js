@@ -22,6 +22,9 @@ async function prepImage(file){
   const probe = document.createElement("canvas"); probe.width = W; probe.height = 1;
   const pg = probe.getContext("2d", {willReadFrequently:true});
   const rowBlank = y => { if(y<=0||y>=H) return false; pg.clearRect(0,0,W,1); pg.drawImage(bmp, 0, y/scale, bmp.width, Math.max(1,1/scale), 0, 0, W, 1); const d = pg.getImageData(0,0,W,1).data; let mn=255, mx=0; for(let x=0;x<d.length;x+=16){ const v=(d[x]+d[x+1]+d[x+2])/3; if(v<mn)mn=v; if(v>mx)mx=v; } return mx-mn < 14; };
+  // 地図と、カードの外側を白く塗るため、最初のカードの上端と左右の範囲を探す
+  // （地図の地名が雑音になり、カードの見出しが読めなくなるのを防ぐ。走った場所の地名を読み取りの文字に残さないためでもある）
+  const card = findCard(bmp, scale, W, H, pg);
   const piece = 2400, cuts = [0];
   while(H - cuts[cuts.length-1] > piece*1.3){
     const target = cuts[cuts.length-1] + piece; let cut = target;
@@ -34,6 +37,11 @@ async function prepImage(file){
     const c = document.createElement("canvas"); c.width = W; c.height = cuts[i+1]-cuts[i];
     const g = c.getContext("2d", {willReadFrequently:true}); g.fillStyle = "#fff"; g.fillRect(0,0,W,c.height);
     g.drawImage(bmp, 0, cuts[i]/scale, bmp.width, c.height/scale, 0, 0, W, c.height);
+    if(card){
+      g.fillStyle = "#fff";
+      if(card.top > cuts[i]) g.fillRect(0, 0, W, Math.min(c.height, card.top - cuts[i]));
+      g.fillRect(0, 0, Math.max(0, card.x0), c.height); g.fillRect(card.x1, 0, W - card.x1, c.height);
+    }
     const img = g.getImageData(0,0,W,c.height), d = img.data, Hc = c.height;
     // 行ごとに、色の付いた横長の帯（km毎ペースの緑のバー）があるかを調べる
     const info = new Array(Hc);
@@ -72,7 +80,25 @@ async function prepImage(file){
     g.putImageData(img,0,0);
     pieces.push(c);
   }
-  return {pieces, bars};
+  return {pieces, bars, offsets: cuts.slice(0,-1), W, card};
+}
+// 上から1行ずつ見て、ほぼ真っ白な部分が横幅の85%以上続く最初の行を、カードの上端とする（地図の行にはない）
+function findCard(bmp, scale, W, H, pg){
+  const lim = Math.min(H, Math.round(W*3));
+  for(let y=2; y<lim; y+=2){
+    pg.clearRect(0,0,W,1); pg.drawImage(bmp, 0, y/scale, bmp.width, Math.max(1,1/scale), 0, 0, W, 1);
+    const d = pg.getImageData(0,0,W,1).data;
+    let run=0, best=0, bs=0, start=0;
+    for(let x=0;x<W;x++){
+      const k=x*4, white = d[k]>=246 && d[k+1]>=246 && d[k+2]>=246;
+      if(white){ if(!run) start=x; run++; if(run>best){ best=run; bs=start; } } else run=0;
+    }
+    if(best >= W*0.85){
+      if(y < 6) return null; // 一番上から白い（地図のないスクショ）なら塗らない
+      return {top: y, x0: Math.max(0, bs-2), x1: Math.min(W, bs+best+2)};
+    }
+  }
+  return null;
 }
 // バーの文字（例 5'28"）を秒に。「'」が「1」や「7」と読まれることがあるので補正する
 function barPace(t){
@@ -86,12 +112,36 @@ function barPace(t){
 }
 async function ocrOne(worker, file, setDone, opts){
   const o = {...DEFAULTS, ...(opts||{})};
-  const {pieces, bars} = await prepImage(file);
+  const {pieces, bars, offsets, W} = await prepImage(file);
   setDone(pieces.length + (bars.length ? 1 : 0));
   await worker.setParameters({tessedit_pageseg_mode: o.psmBody});
   let text = "";
-  for(const c of pieces){ const { data } = await worker.recognize(c); text += data.text + "\n"; setDone(); }
+  const words = [];
+  for(let i=0;i<pieces.length;i++){
+    const { data } = await worker.recognize(pieces[i]);
+    text += data.text + "\n";
+    collectWords(data, offsets[i], words);
+    setDone();
+  }
+  // 位置で読んだ値を優先し、従来の読み方は足りない項目の補いに使う
   const out = parseMiFitness(text);
+  const lay = parseLayout(words, W);
+  // トレーニング効果：見出しはあるのに数値が読めなかったら、メーターの部分を切り出して読み直す
+  for(const te of lay._te || []){
+    if(te.val!=null && te.status) continue;
+    const g = await readGauge(worker, pieces, offsets, W, te.box, o);
+    if(g.val!=null && te.val==null) te.val = g.val;
+    if(g.status && !te.status) te.status = g.status;
+  }
+  for(const te of lay._te || []){
+    const k = te.key==="aerobic" ? "trainingEffect" : "trainingEffectAnaerobic";
+    if(te.val!=null) lay[k] = te.val;
+    if(te.status) lay[k + "Status"] = te.status;
+  }
+  delete lay._te;
+  if(lay.startDate && !out.startAt && !lay.startAt) out.startDate = lay.startDate;
+  delete lay.startDate;
+  for(const [k,v] of Object.entries(lay)) if(v!=null) out[k] = v;
   // km毎ペース：バーの中の文字を1本ずつ読む
   let barText = "";
   if(bars.length){
@@ -105,7 +155,41 @@ async function ocrOne(worker, file, setDone, opts){
     if(sp.length>=2) out._barSplits = sp;
     setDone();
   }
-  return {out, text: text + (barText ? "\n--- km毎のバー ---\n" + barText : "")};
+  return {out, words, text: text + (barText ? "\n--- km毎のバー ---\n" + barText : "")};
+}
+// Tesseract の結果から、語と位置を集める（分けた画像の位置を足して、画像全体での位置にする）
+function collectWords(data, dy, words){
+  for(const b of (data && data.blocks) || []) for(const p of b.paragraphs || []) for(const l of p.lines || []) for(const w of l.words || []){
+    if(!w.text || !w.text.trim()) continue;
+    words.push({t:w.text, x0:w.bbox.x0, x1:w.bbox.x1, y0:w.bbox.y0 + dy, y1:w.bbox.y1 + dy});
+  }
+}
+// メーター（見出しの上の丸い部分）を切り出し、拡大して読み直す
+async function readGauge(worker, pieces, offsets, W, box, o){
+  const cx = (box.x0+box.x1)/2, gw = Math.round(0.30*W), gh = Math.round(0.24*W);
+  const gy = box.y0 - gh;                        // 画像全体での上端（見出しの上、メーターのあたり）
+  let pi = offsets.length-1; while(pi>0 && offsets[pi] > gy) pi--;
+  const src = pieces[pi], top = gy - offsets[pi];
+  // 切り出して拡大し、明るさ th より暗い画素を黒、それ以外を白にする
+  const crop = (x, y, w, h, th) => {
+    const S = 2, c = document.createElement("canvas"); c.width = w*S; c.height = h*S;
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0,0,c.width,c.height);
+    const sy = Math.max(0, y), sh = Math.max(1, Math.min(h - (sy - y), src.height - sy));
+    g.drawImage(src, Math.max(0, x), sy, w, sh, 0, (sy - y)*S, w*S, sh*S);
+    const img = g.getImageData(0,0,c.width,c.height), d = img.data;
+    for(let k=0;k<d.length;k+=4){ const v = d[k] < th ? 0 : 255; d[k]=d[k+1]=d[k+2]=v; }
+    g.putImageData(img,0,0);
+    return c;
+  };
+  await worker.setParameters({tessedit_pageseg_mode: "6"});
+  // 数値：メーター全体を、濃い文字だけ残して読む（色の輪は消える）
+  const a = await worker.recognize(crop(cx - gw/2, top, gw, gh, 110));
+  // 言葉（向上など）：輪の切れ目にある下側だけを、薄い灰色の文字も残して読む
+  await worker.setParameters({tessedit_pageseg_mode: "7"});
+  const sw = Math.round(0.2*W), b = await worker.recognize(crop(cx - sw/2, top + Math.round(0.52*gh), sw, Math.round(0.30*gh), 200));
+  await worker.setParameters({tessedit_pageseg_mode: o.psmBody});
+  const va = parseGauge(a.data.text), vb = parseGauge(b.data.text);
+  return {val: va.val, status: vb.status || va.status};
 }
 // 複数の画像（全体のスクショ＋拡大したスクショ）を読み、項目ごとにまとめる
 // opts は測定用（言語・ページ分割モードの切り替え）。省略時は今までと同じ設定
@@ -247,6 +331,212 @@ function parseMiFitness(raw){
 }
 
 
+/* ---------- 位置で読む解析（parseLayout） ----------
+   Tesseract が返す「語」とその位置（x0,y0,x1,y1）から、見出しのすぐ上にある値を拾う。
+   読み取られる文字の順番は画面の並びと一致しないことがあるため（縦長画像で特に）、順番ではなく位置を使う。
+   words: [{t:文字, x0, y0, x1, y1}]（座標は画像全体での位置）、W: 画像の横幅 */
+const STATUS_RE = /大幅な?向上|向上|維持|回復|僅少|過負荷|なし/;
+const VO2_LEVEL_RE = /きわめて優秀|極めて優秀|優秀|良好|中程度|普通|やや低い|低い/;
+const LOAD_LEVEL_RE = /非常に高|過度|高|適度|低/;
+// 見出し。上から順に探し、見つけた部分は消してから次を探す（「最高ペース」の中の「ペース」を二重に拾わないため）
+const LABELS = [
+  ["durationSec", /ワ.{0,2}ク.{0,2}ア.{0,2}ウ.{0,2}ト時?間?|運動時間/, "time"],
+  ["caloriesTotal", /合計k?c?a?l?/i, "kcal"],
+  ["calories", /活動k?c?a?l?/i, "kcal"],
+  ["bestPaceSec", /最[高速]ペ.?ス/, "pace"],
+  ["paceSec", /ペ.?ス/, "pace"],
+  ["maxHr", /最大心拍数?/, "hr"],
+  ["avgHr", /平均心拍数?/, "hr"],
+  ["steps", /歩数/, "steps"],
+  ["maxCadence", /最大ケイ(?:デンス)?/, "cad"],
+  ["cadence", /平均ケイ(?:デンス)?/, "cad"],
+  ["maxStrideCm", /最大スト(?:ライド)?/, "stride"],
+  ["strideCm", /平均スト(?:ライド)?/, "stride"],
+  ["vitality", /活.?スコア/, "signed"],
+  ["trainingLoad", /負荷/, "load"]
+];
+const KIND = {
+  time: t => { const m = t.match(/(\d{1,2})[:.](\d{2})[:.](\d{2})/); return m && +m[2]<60 && +m[3]<60 ? +m[1]*3600 + +m[2]*60 + +m[3] : null; },
+  pace: t => { const m = t.match(/(\d{1,2})['’](\d{2})/); if(!m) return null; const v = +m[1]*60 + +m[2]; return +m[2]<60 && v>=120 && v<=1200 ? v : null; },
+  kcal: t => intIn(t, 1, 5000), hr: t => intIn(t, 40, 230), steps: t => intIn(t, 50, 100000),
+  cad: t => intIn(t, 60, 260), stride: t => intIn(t, 30, 250), load: t => intIn(t, 0, 1000),
+  signed: t => { if(/[:'’]/.test(t)) return null; const m = t.match(/([+\-]?)\s*(\d{1,3})(?!\d)/); return m ? (m[1]==="-"?-1:1) * +m[2] : null; }
+};
+function intIn(t, lo, hi){ if(/[:'’]|\d[.,]\d/.test(t)) return null; const m = t.match(/\d+/); if(!m) return null; const v = +m[0]; return v>=lo && v<=hi ? v : null; }
+const compact = s => normalizeOcr(String(s||"")).replace(/\s+/g,"");
+
+function groupLines(words){
+  const ws = words.filter(w=>w && String(w.t||"").trim()).map(w=>({...w, t: normalizeOcr(String(w.t)).trim(), yc:(w.y0+w.y1)/2, h:Math.max(1, w.y1-w.y0)}));
+  ws.sort((a,b)=>a.yc-b.yc);
+  const lines = [];
+  for(const w of ws){
+    const L = lines[lines.length-1];
+    if(L && Math.abs(w.yc - L.yc) <= Math.max(6, 0.5*Math.min(L.h, w.h))){ L.ws.push(w); L.yc = (L.yc*(L.ws.length-1) + w.yc)/L.ws.length; L.h = Math.max(L.h, w.h); }
+    else lines.push({ws:[w], yc:w.yc, h:w.h});
+  }
+  for(const L of lines){
+    L.ws.sort((a,b)=>a.x0-b.x0);
+    L.y0 = Math.min(...L.ws.map(w=>w.y0)); L.y1 = Math.max(...L.ws.map(w=>w.y1));
+    // 詰めた文字と、各文字がどの語から来たか
+    L.c = ""; L.map = [];
+    L.ws.forEach((w,i)=>{ const c = compact(w.t); L.c += c; for(let k=0;k<c.length;k++) L.map.push(i); });
+    L.text = L.ws.map(w=>w.t).join(" ");
+  }
+  return lines;
+}
+// 詰めた文字の範囲 [a,b) に当たる語をまとめた枠
+function spanBox(L, a, b){
+  const idx = [...new Set(L.map.slice(a, b))], ws = idx.map(i=>L.ws[i]);
+  return {x0:Math.min(...ws.map(w=>w.x0)), x1:Math.max(...ws.map(w=>w.x1)), y0:Math.min(...ws.map(w=>w.y0)), y1:Math.max(...ws.map(w=>w.y1)), ws};
+}
+const hasTime = L => /\d{1,2}[:.]\d{2}[:.]\d{2}/.test(L.c);
+
+function parseLayout(words, W){
+  const out = {}, lines = groupLines(words||[]);
+  if(!lines.length) return out;
+  W = W || Math.max(...lines.flatMap(L=>L.ws.map(w=>w.x1)));
+  // 見出しの枠のすぐ上（縦に近く、横の位置がそろっている）にある語から、条件に合う値を探す
+  const above = (box, kind, maxGap) => {
+    const cx = (box.x0+box.x1)/2, lim = maxGap ?? 0.09*W;
+    let best = null, bestGap = Infinity;
+    for(const L of lines){
+      for(const w of L.ws){
+        if(w.y1 > box.y0 + 0.4*(box.y1-box.y0)) continue;
+        const gap = box.y0 - w.y1; if(gap > lim) continue;
+        const wc = (w.x0+w.x1)/2;
+        const aligned = Math.abs(w.x0 - box.x0) < 0.06*W || (wc >= box.x0 - 0.05*W && wc <= box.x1 + 0.05*W);
+        if(!aligned) continue;
+        const v = KIND[kind](w.t);
+        if(v!=null && gap < bestGap){ best = v; bestGap = gap; }
+      }
+    }
+    return best;
+  };
+  // 見出しを順に探す
+  for(const L of lines){
+    if(hasTime(L) && !/ワ.{0,2}ク.{0,2}ア/.test(L.c)) continue; // 心拍ゾーンやグラフの目盛りの行は除く
+    let c = L.c;
+    for(const [key, re, kind] of LABELS){
+      let m, guard = 0;
+      const g = new RegExp(re.source, re.flags.replace("g","") + "g");
+      while((m = g.exec(c)) && guard++ < 4){
+        const a = m.index, b = a + m[0].length;
+        c = c.slice(0,a) + "\u0000".repeat(b-a) + c.slice(b);
+        if(out[key]!=null) continue;
+        const v = above(spanBox(L, a, b), kind);
+        if(v!=null) out[key] = v;
+      }
+    }
+  }
+  // 距離：Mi Fitness の番号（9〜11桁）と同じ行の、その左の数字（例「4 27」「1 2 34」「6.18」）
+  for(const L of lines){
+    const id = L.ws.findIndex(w=>/\d{9,11}/.test(compact(w.t)));
+    const left = id>=0 ? L.ws.slice(0,id) : (/^\D{0,2}\d{1,2}[.,]\d{2}\.{0,3}\D{0,3}$/.test(L.c) ? L.ws : null);
+    if(!left || !left.length) continue;
+    const s = left.map(w=>compact(w.t)).join(" ");
+    let m = s.match(/(\d{1,2})\s*[.,]\s*(\d{2})/) ;
+    let v = m ? +(m[1]+"."+m[2]) : null;
+    if(v==null){ const d = s.replace(/\D/g,""); if(d.length===3||d.length===4) v = +(d.slice(0,-2)+"."+d.slice(-2)); }
+    if(v!=null && v>0.1 && v<100){ out.distanceKm = v; break; }
+  }
+  // 開始日時：「2026/10/20 0:21」の形。時刻が読めなければ日付だけ
+  for(const L of lines){
+    const m = L.c.match(/(20[2-3]\d)[\/.\-年](1[0-2]|0?[1-9])[\/.\-月](3[01]|[12]\d|0?[1-9])日?(?:([01]?\d|2[0-3])[:;.]([0-5]\d))?/);
+    if(!m) continue;
+    const d = `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+    if(m[4]!=null) out.startAt = `${d} ${pad(m[4])}:${m[5]}`; else out.startDate = d;
+    break;
+  }
+  // 心拍ゾーン：「ウォームアップ」の行から、時間が1つだけある行を5つ
+  const zi = lines.findIndex(L=>/ウォ.?ム|アップ/.test(L.c) && hasTime(L));
+  if(zi>=0){
+    const z = [];
+    for(let k=zi; k<lines.length && z.length<5; k++){
+      const ts = lines[k].c.match(/\d{1,2}[:.]\d{2}[:.]\d{2}/g) || [];
+      if(ts.length===1) z.push(KIND.time(ts[0]));
+      else if(ts.length>1) break;
+    }
+    if(z.length===5 && z.every(v=>v!=null)){ const [warmup,intensive,aerobic,anaerobic,vo2max] = z; out.hrZones = {warmup,intensive,aerobic,anaerobic,vo2max}; }
+  }
+  // 見出しが読めなかったとき：右端にそろった時間だけの行が5つ続くところを心拍ゾーンとみなす
+  if(!out.hrZones){
+    const cand = lines.map(L=>{
+      const tw = L.ws.filter(w=>/\d{1,2}[:.]\d{2}[:.]\d{2}/.test(compact(w.t)));
+      if(tw.length!==1 || tw[0].x0 < 0.6*W || /km|時間/.test(L.c)) return null;
+      return {x: tw[0].x0, v: KIND.time(compact(tw[0].t))};
+    });
+    for(let a=0; a+5<=cand.length; a++){
+      const run = cand.slice(a, a+5);
+      if(run.every(c=>c && c.v!=null) && Math.max(...run.map(c=>c.x)) - Math.min(...run.map(c=>c.x)) < 0.04*W){
+        const [warmup,intensive,aerobic,anaerobic,vo2max] = run.map(c=>c.v); out.hrZones = {warmup,intensive,aerobic,anaerobic,vo2max}; break;
+      }
+    }
+  }
+  // 最大酸素摂取量：「52 ml/kg/min」の形。同じ行の右の数字はトレーニング負荷
+  for(const L of lines){
+    // 「ml/kg/min」は「mi/kg/min」「mgmin」などと読まれることがある
+    const m = L.c.match(/(\d{2})m[il1|]?\/?k?g\/?m[il1|]?n(\d{1,4})?/i) || L.c.match(/(\d{2})m[il1|]\/?kg()/i);
+    if(!m) continue;
+    if(+m[1]>=15 && +m[1]<=95) out.vo2max = +m[1];
+    if(m[2]!=null && out.trainingLoad==null) out.trainingLoad = +m[2];
+    break;
+  }
+  // 評価と程度：「最大酸素摂取量 良好」「トレーニング負荷 適度」
+  for(const L of lines){
+    if(hasTime(L)) continue;
+    const a = L.c.search(/最大酸素摂取量|酸素摂取量/);
+    if(a>=0){ const m = L.c.slice(a).match(VO2_LEVEL_RE); if(m) out.vo2maxLevel = m[0].replace("極めて","きわめて"); }
+    const b = L.c.search(/負荷/);
+    if(b>=0){ const m = L.c.slice(b+2).match(LOAD_LEVEL_RE); if(m) out.trainingLoadLevel = m[0]; }
+  }
+  // 回復と活力：「41時間+15」の形
+  for(const L of lines){
+    if(/ワ.{0,2}ク|時間:|時間\d/.test(L.c) || hasTime(L)) continue;
+    // 「時間」の「間」が別の字に読まれることがあるので、「時」の次の1文字は問わない
+    const m = L.c.match(/(?:^|[^\d:])(\d{1,3})時.?([+\-]\d{1,3})?(?!\d)/);
+    if(!m) continue;
+    if(+m[1]<=200) out.recoveryHours = +m[1];
+    if(m[2]!=null && out.vitality==null) out.vitality = +m[2];
+    break;
+  }
+  // トレーニング効果：「有酸素」「無酸素」の見出しの上に、言葉（向上など）と数値（3.4）
+  out._te = [];
+  for(const L of lines){
+    if(hasTime(L) || /ml|kg|摂取/.test(L.c)) continue;
+    for(const [key, re] of [["aerobic", /有.?酸素/], ["anaerobic", /無.?酸素/]]){
+      const m = L.c.match(re); if(!m) continue;
+      const box = spanBox(L, m.index, m.index + m[0].length);
+      if(out._te.some(t=>t.key===key)) continue;
+      let val = null, status = null, vg = Infinity, sg = Infinity;
+      const cx = (box.x0+box.x1)/2;
+      for(const L2 of lines){
+        if(L2.y1 > box.y0 + 2 || box.y0 - L2.y1 > 0.3*W) continue;
+        // 同じ行で、この見出しの列にある語をつなげて調べる（「大幅 な 向上」のように分かれて読まれるため）
+        const col = L2.ws.filter(w=>Math.abs((w.x0+w.x1)/2 - cx) <= 0.16*W);
+        if(!col.length) continue;
+        const gap = box.y0 - Math.max(...col.map(w=>w.y1));
+        for(const w of col){
+          const d = compact(w.t).match(/^\D{0,2}([0-5])[.,](\d)\D{0,2}$/);
+          if(d && gap < vg){ val = +(d[1]+"."+d[2]); vg = gap; }
+        }
+        const sm = col.map(w=>compact(w.t)).join("").match(STATUS_RE);
+        if(sm && gap < sg){ status = sm[0]; sg = gap; }
+      }
+      out._te.push({key, box, val, status: status && status.replace(/^大幅向上$/,"大幅な向上")});
+    }
+  }
+  const te = k => out._te.find(t=>t.key===k);
+  if(te("aerobic")){ if(te("aerobic").val!=null) out.trainingEffect = te("aerobic").val; if(te("aerobic").status) out.trainingEffectStatus = te("aerobic").status; }
+  if(te("anaerobic")){ if(te("anaerobic").val!=null) out.trainingEffectAnaerobic = te("anaerobic").val; if(te("anaerobic").status) out.trainingEffectAnaerobicStatus = te("anaerobic").status; }
+  return out;
+}
+/* メーターの部分を切り出して読み直した文字から、数値と言葉を取り出す */
+function parseGauge(text){
+  const t = compact(text);
+  const d = t.match(/([0-5])[.,](\d)/), s = t.match(STATUS_RE);
+  return {val: d ? +(d[1]+"."+d[2]) : null, status: s ? s[0].replace(/^大幅向上$/,"大幅な向上") : null};
+}
+
 /* ---------- 整合性チェック ----------
    読み取った値どうしを照らし合わせて、誤読の疑いがある項目を見つける。
    値は勝手に直さない。保存前の画面で「要確認」として見せるだけ。
@@ -305,7 +595,7 @@ function checkRun(r){
   return {issues, fields};
 }
 
-const api = {DEFAULTS, loadTesseract, prepImage, barPace, ocrOne, ocrScreenshots, mergeOcr, parseRawText, normalizeOcr, parseMiFitness, checkRun, lastText:"", lastResults:[]};
+const api = {DEFAULTS, loadTesseract, prepImage, barPace, ocrOne, ocrScreenshots, mergeOcr, parseRawText, normalizeOcr, parseMiFitness, parseLayout, parseGauge, groupLines, checkRun, lastText:"", lastResults:[]};
 root.RunOcr = api;
 if(typeof module!=="undefined") module.exports = api;
 })(typeof window!=="undefined" ? window : globalThis);
