@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.11";
+const APP_VERSION = "2.12";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -37,8 +37,9 @@ function logicalDateOf(start){
 const md = k => { const d = fromKey(k); return `${d.getUTCMonth()+1}/${d.getUTCDate()}`; };
 const WD = ["月","火","水","木","金","土","日"];
 const mdw = k => `${md(k)}(${WD[dow(k)]})`;
-const fmtPace = s => s ? `${Math.floor(s/60)}'${pad(Math.round(s%60))}"` : "—";
-const paceTxt = s => `${Math.floor(s/60)}:${pad(Math.round(s%60))}`;
+// 先に全体を丸めてから分・秒に分ける（359.6秒を 5'60" にしない）
+const fmtPace = s => { if(!s) return "—"; const t = Math.round(s); return `${Math.floor(t/60)}'${pad(t%60)}"`; };
+const paceTxt = s => { const t = Math.round(s); return `${Math.floor(t/60)}:${pad(t%60)}`; };
 const fmtDur = s => { if(!s) return "—"; s=Math.round(s); const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60; return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
 const parseDur = t => { if(t==null||t==="") return null; const p = String(t).trim().split(/[:'"’”]+/).filter(Boolean).map(Number); if(p.some(isNaN)) return null; return p.length===3 ? p[0]*3600+p[1]*60+p[2] : p.length===2 ? p[0]*60+p[1] : p[0]*60; };
 const num = v => { if(v===""||v==null) return null; const n = Number(v); return isFinite(n) ? n : null; };
@@ -76,7 +77,7 @@ const delPlan = k => { delete DB.plans[k]; persist(); };
 const setWeek = (k,d) => { DB.weeks[k] = d; persist(); };
 
 /* ---------- state ---------- */
-const S = { tab:"cal", sel:logicalToday(), view:null, oldWeeks:false };
+const S = { tab:"cal", sel:logicalToday(), view:null, oldWeeks:false, cmp:null }; // cmp：比べる記録を選んでいるときの id の配列
 /* 画面の表示の好み（週のまとめの開閉）。記録データとは別に、この端末だけに保存する（同期しない） */
 const UI_KEY = "runbook.ui.v1";
 const UI = (()=>{ try{ return JSON.parse(localStorage.getItem(UI_KEY)) || {}; }catch(e){ return {}; } })();
@@ -149,6 +150,8 @@ function render(){
   $("dowRow").hidden = S.tab!=="cal";
   $("prev").hidden = $("next").hidden = $("todayBtn").hidden = $("verLabel").hidden = S.tab!=="cal";
   $("verLabel").textContent = `v${APP_VERSION}`;
+  $("fab").hidden = !!S.cmp; // 比べる記録を選んでいる間は、下の「比べる」ボタンと重ならないよう隠す
+  if(S.cmp) $("toTop").hidden = true;
   const main = $("main");
   if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = renderCal(); }
   else if(S.tab==="weeks"){ $("monthLabel").textContent = "週のまとめ"; main.innerHTML = renderWeeks(); }
@@ -232,7 +235,9 @@ function runCard(id,r){
   if(!r.rpe || !r.fatigue) flags.push(`<span class="pill warn">体感を入力</span>`);
   const t = String(r.startAt||"").slice(11,16);
   const ty = TYPES[runTypeOf(r)];
-  return `<button class="runitem" data-run="${id}">
+  const sel = S.cmp && S.cmp.includes(id);
+  return `<button class="runitem${S.cmp?" picking":""}${sel?" picked":""}" data-run="${id}"${S.cmp?` aria-pressed="${!!sel}"`:""}>
+    ${S.cmp?`<span class="pick" aria-hidden="true">${sel?"✓":""}</span>`:""}
     <div class="dt"><b class="num">${r.distanceKm!=null?r1(r.distanceKm):"—"}</b><span class="small muted">km</span></div>
     <div class="mid"><div class="num" style="font-weight:700">${fmtDur(r.durationSec)} ・ ${fmtPace(r.paceSec)}/km${r.avgHr?` ・ ${r.avgHr} bpm`:""}</div>
     <div class="row small muted num" style="gap:6px"><span class="tag ${ty.cls}" style="font-size:10px;padding:1px 7px">${ty.label}</span>${t?t+" スタート":""}</div>
@@ -268,13 +273,80 @@ function renderLog(){
     <div class="small muted">${standalone ? "今はホーム画面のアプリで開いています。" : "今はSafariで開いています。"}記録 ${Object.keys(DB.runs).length}件・予定 ${Object.keys(DB.plans).length}件</div></div></div>`;
   let out = "";
   if(!list.length) out = `<div class="empty">まだ記録がありません。右下の＋からMi Fitnessのスクリーンショットを選ぶと、距離・ペース・心拍などを読み取って記録します。</div>`;
-  let lastMonth = "";
-  list.forEach(([id,r])=>{
-    const mo = r.date.slice(0,7);
-    if(mo!==lastMonth){ out += `<div class="sec-h" style="margin-top:6px"><h2>${+mo.slice(5)}月</h2></div>`; lastMonth = mo; }
-    out += `<div class="small muted">${mdw(r.date)}</div>` + runCard(id,r);
-  });
-  return storeNote()+head+`<div class="section">${out}</div>`+backup;
+  // 並べ替えは表示だけ。日付順のときだけ月の見出しを付ける
+  const mode = UI.logSort || "new";
+  const shown = RunViz.sortEntries(list, mode), byDate = mode==="new" || mode==="old";
+  if(byDate){
+    // 月ごとにまとめ、見出しを押すとしまえる（しまった月はこの端末に覚える）
+    const months = [];
+    shown.forEach(e=>{ const mo = e[1].date.slice(0,7); const g = months[months.length-1]; if(g && g.mo===mo) g.list.push(e); else months.push({mo, list:[e]}); });
+    for(const {mo, list:ms} of months){
+      const fk = "m:"+mo, folded = !!UI.folded[fk];
+      const km = ms.reduce((a,[,r])=>a+(r.distanceKm||0),0);
+      out += `<button class="foldbtn sec-h monthhead" data-fold="${fk}" aria-expanded="${!folded}"><span class="chev">${folded?"▸":"▾"}</span><h2>${mo.slice(0,4)!==logicalToday().slice(0,4)?`${mo.slice(0,4)}年`:""}${+mo.slice(5)}月</h2><span class="sub num" style="margin-left:auto">${ms.length}回・${r1(km)}km</span></button>`;
+      if(!folded) ms.forEach(([id,r])=>{ out += `<div class="small muted">${mdw(r.date)}</div>` + runCard(id,r); });
+    }
+  } else shown.forEach(([id,r])=>{ out += `<div class="small muted">${r.date.slice(0,4)}/${mdw(r.date)}</div>` + runCard(id,r); });
+  const ctl = list.length ? `<div class="row between" style="gap:8px">
+      <select id="logSort" aria-label="並べ替え">${RunViz.SORTS.map(([k,l])=>`<option value="${k}"${k===mode?" selected":""}>${l}</option>`).join("")}</select>
+      ${list.length>=2?`<button class="btn ghost" data-cmp-toggle="1" style="flex:none">${S.cmp?"比べるのをやめる":"記録を比べる"}</button>`:""}</div>
+    ${S.cmp?`<div class="note">比べたい記録を${RunViz.MAX_SERIES}件まで選んでください（2件以上）。</div>`:""}` : "";
+  const bar = S.cmp ? `<div class="cmpbar"><span class="num">${S.cmp.length}件 選択中</span><button class="btn primary" data-cmp-go="1"${S.cmp.length<2?" disabled":""}>比べる</button></div>` : "";
+  return storeNote()+head+(list.length>=2?trendsHtml(list):"")+`<div class="section">${ctl}${out}${bar}</div>`+backup;
+}
+
+/* 推移グラフ（距離・平均ペース・平均心拍）。1つのグラフに1つの量だけ（目盛りを2つ持つグラフにしない） */
+const TREND_PERIODS = [[30,"1か月"],[90,"3か月"],[0,"全期間"]];
+function trendsHtml(list){
+  const days = UI.trendDays ?? 90;
+  const es = RunViz.inPeriod(list, days, logicalToday());
+  const pts = (k, lab) => es.map(([,r])=>({date:r.date, y:r[k], label:lab(r)}));
+  const lab = r => `${r1(r.distanceKm||0)}km`;
+  const chips = TREND_PERIODS.map(([d,l])=>`<button class="btn ${d===days?"primary":"ghost"} sm" data-trend="${d}" aria-pressed="${d===days}">${l}</button>`).join("");
+  const rows = RunViz.sortEntries(es, "old").map(([,r])=>`<tr><td class="num">${md(r.date)}</td><td class="num">${r.distanceKm!=null?r1(r.distanceKm):"—"}</td><td class="num">${fmtPace(r.paceSec)}</td><td class="num">${r.avgHr??"—"}</td></tr>`).join("");
+  return `<div class="section"><div class="sec-h"><h2>推移</h2><span class="sub">${es.length}回分</span></div>
+    <div class="card"><div class="btns seg">${chips}</div>
+    <div class="flabel">距離（km）</div>${RunViz.trendSvg(pts("distanceKm", r=>""), {title:"距離の推移", fmt:v=>`${r1(v)}`, unit:"km"})}
+    <div class="flabel">平均ペース（/km・上ほど速い）</div>${RunViz.trendSvg(pts("paceSec", lab), {title:"平均ペースの推移", fmt:fmtPace, invert:true, unit:"/km"})}
+    <div class="flabel">平均心拍数（bpm）</div>${RunViz.trendSvg(pts("avgHr", lab), {title:"平均心拍数の推移", fmt:v=>`${Math.round(v)}`, unit:"bpm"})}
+    <div class="small muted">点を押すと、その日の値が出ます。心拍は気温や体調でも上下します。</div>
+    ${es.length?`<details><summary class="small">数値で見る</summary><table class="viz-table"><tr><th>日付</th><th class="num">km</th><th class="num">ペース</th><th class="num">平均心拍</th></tr>${rows}</table></details>`:""}</div></div>`;
+}
+const runName = r => `${md(r.date)} ${r.distanceKm!=null?r1(r.distanceKm)+"km":""}`.trim();
+const BASIC = [
+  ["距離","distanceKm", v=>`${r1(v)} km`], ["時間","durationSec", fmtDur], ["平均ペース","paceSec", v=>`${fmtPace(v)}/km`],
+  ["平均心拍","avgHr", v=>`${v} bpm`], ["最大心拍","maxHr", v=>`${v} bpm`], ["ケイデンス","cadence", v=>`${v}`], ["ストライド","strideCm", v=>`${v} cm`],
+];
+// A. 選んだ記録を並べて比べる（3件まで。六角形の重ね描き＋横棒＋表）
+function openCompare(ids){
+  const series = ids.map(id=>[id, DB.runs[id]]).filter(([,r])=>r).sort((a,b)=>String(a[1].date+a[1].startAt).localeCompare(String(b[1].date+b[1].startAt))).map(([,r])=>({run:r, name:runName(r)}));
+  if(series.length < 2) return;
+  const radar = series.some(se=>RunViz.hasRadar(se.run)) ? `<div class="card"><div class="flabel">トレーニングの六角形</div>${RunViz.radarBlock(series, RunViz.radarScale(Object.values(DB.runs)))}</div>` : "";
+  const bars = RunViz.compareBars(series, [
+    {key:"distanceKm", label:"距離", fmt:v=>`${r1(v)} km`},
+    {key:"paceSec", label:"平均ペース", fmt:v=>`${fmtPace(v)}/km`, speed:true},
+    {key:"avgHr", label:"平均心拍数", fmt:v=>`${v} bpm`},
+  ]);
+  const table = `<table class="viz-table"><tr><th></th>${series.map(se=>`<th class="num">${esc(se.name)}</th>`).join("")}</tr>${BASIC.map(([l,k,f])=>`<tr><td>${l}</td>${series.map(se=>`<td class="num">${se.run[k]!=null?esc(f(se.run[k])):"—"}</td>`).join("")}</tr>`).join("")}</table>`;
+  openSheet(`<div class="row between"><h3>記録を比べる</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
+    <div class="card">${RunViz.legendHtml(series)}${bars}${table}</div>${radar}`);
+}
+// B. 同じくらいの距離のランを古い順に並べて、ペースと心拍の変化を見る
+const SIM_PCTS = [5, 10, 20];
+function openSimilar(id){
+  const base = DB.runs[id]; if(!base || base.distanceKm==null) return;
+  const pct = UI.simPct || 10;
+  const es = RunViz.similarRuns(Object.entries(DB.runs), id, pct);
+  const lab = r => `${r1(r.distanceKm)}km`;
+  const rows = es.map(([rid,r])=>`<tr${rid===id?' class="cur"':""}><td class="num">${r.date.slice(2).replace(/-/g,"/")}</td><td class="num">${r1(r.distanceKm)}</td><td class="num">${fmtPace(r.paceSec)}</td><td class="num">${r.avgHr??"—"}</td></tr>`).join("");
+  openSheet(`<div class="row between"><h3>同じくらいの距離のラン</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
+    <div class="card"><div class="field"><label for="simPct">${r1(base.distanceKm)}km の前後どこまでを「同じくらい」とするか</label>
+      <select id="simPct" data-sim="${esc(id)}">${SIM_PCTS.map(p=>`<option value="${p}"${p===pct?" selected":""}>±${p}%（${r1(base.distanceKm*(1-p/100))}〜${r1(base.distanceKm*(1+p/100))}km）</option>`).join("")}</select></div>
+    <div class="small muted">${es.length}回分（この記録を含む・古い順）</div>
+    <div class="flabel">平均ペース（/km・上ほど速い）</div>${RunViz.trendSvg(es.map(([,r])=>({date:r.date, y:r.paceSec, label:lab(r)})), {title:"平均ペースの変化", fmt:fmtPace, invert:true, unit:"/km"})}
+    <div class="flabel">平均心拍数（bpm）</div>${RunViz.trendSvg(es.map(([,r])=>({date:r.date, y:r.avgHr, label:lab(r)})), {title:"平均心拍数の変化", fmt:v=>`${Math.round(v)}`, unit:"bpm"})}
+    <div class="small muted">同じペースで心拍が下がっていく、または同じ心拍でペースが上がっていくのが、走力が上がっているしるしです。気温や体調の影響も受けるので、1回ごとの上下より流れを見てください。</div>
+    <table class="viz-table"><tr><th>日付</th><th class="num">km</th><th class="num">ペース</th><th class="num">平均心拍</th></tr>${rows}</table></div>`);
 }
 
 function renderWeeks(){
@@ -411,6 +483,8 @@ function openRun(id){
       <div class="stat"><b class="num">${r.cadence??"—"}</b><span>ケイデンス</span></div>
       <div class="stat"><b class="num">${r.strideCm??"—"}</b><span>ストライド cm</span></div>
     </div>
+    ${RunViz.hasRadar(r)?`<div class="card"><div class="flabel">トレーニングの六角形</div>${RunViz.radarBlock([{run:r, name:runName(r)}], RunViz.radarScale(Object.values(DB.runs)))}</div>`:""}
+    ${r.distanceKm!=null && Object.keys(DB.runs).length>=2?`<button class="btn ghost" data-similar="${esc(id)}">同じくらいの距離のランと比べる</button>`:""}
     ${splits.length?`<div class="card"><div class="flabel">km毎のペース</div><div class="splits">${splits.map((s,i)=>`<div class="split num"><span>${i+1}</span><div class="bar"><i style="width:${30+70*(maxS-s)/Math.max(1,maxS-minS)}%"></i></div><span>${fmtPace(s)}</span></div>`).join("")}</div></div>`:""}
     ${zTot?`<div class="card"><div class="flabel">心拍ゾーン（Mi Fitness判定）</div><div class="splits">${zlist.filter(([z])=>zones[z]).map(([z,l])=>`<div class="split num" style="grid-template-columns:96px minmax(0,1fr) 48px"><span>${l}</span><div class="bar"><i style="width:${zones[z]/zTot*100}%;background:var(--c-threshold)"></i></div><span>${fmtDur(zones[z])}</span></div>`).join("")}</div><div class="small muted">手首の光学式心拍のため、明らかに外れた値はまとめで除外します。</div></div>`:""}
     <div class="small muted num">${[...effectBits(r), r.calories?`${r.calories} kcal`:"", r.steps?`${r.steps}歩`:"", r.bestPaceSec?`最高ペース ${fmtPace(r.bestPaceSec)}`:"", r.maxStrideCm?`最大ストライド ${r.maxStrideCm}cm`:""].filter(Boolean).join(" ・ ")}</div>
@@ -1044,9 +1118,19 @@ document.addEventListener("click", e=>{
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
-  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],.tab");
+  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-trend],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],.tab");
   if(!t) return;
-  if(t.classList.contains("tab")){ S.tab = t.dataset.tab; render(); window.scrollTo(0,0); return; }
+  if(t.dataset.trend!=null){ UI.trendDays = +t.dataset.trend; saveUI(); render(); return; }
+  if(t.dataset.cmpToggle){ S.cmp = S.cmp ? null : []; render(); return; }
+  if(t.dataset.cmpGo){ if(S.cmp && S.cmp.length>=2) openCompare(S.cmp); return; }
+  if(t.dataset.similar){ openSimilar(t.dataset.similar); return; }
+  if(t.dataset.closeSheet){ closeSheet(); return; }
+  if(t.dataset.run && S.cmp && S.tab==="log"){
+    const i = S.cmp.indexOf(t.dataset.run);
+    if(i>=0) S.cmp.splice(i,1); else if(S.cmp.length < RunViz.MAX_SERIES) S.cmp.push(t.dataset.run); else { toast(`比べられるのは${RunViz.MAX_SERIES}件までです`); return; }
+    render(); return;
+  }
+  if(t.classList.contains("tab")){ S.tab = t.dataset.tab; S.cmp = null; render(); window.scrollTo(0,0); return; }
   if(t.dataset.day){ S.sel = t.dataset.day; render(); return; }
   if(t.dataset.editPlan){ openPlan(t.dataset.editPlan); return; }
   if(t.dataset.newRun){ openNewRun(t.dataset.newRun); return; }
@@ -1062,12 +1146,14 @@ document.addEventListener("click", e=>{
   if(t.dataset.gotoWeeks){ S.tab="weeks"; render(); window.scrollTo(0,0); return; }
 });
 document.addEventListener("change", e=>{
+  if(e.target.id==="logSort"){ UI.logSort = e.target.value; saveUI(); render(); return; }
+  if(e.target.id==="simPct"){ UI.simPct = +e.target.value; saveUI(); openSimilar(e.target.dataset.sim); return; }
   if(e.target.id==="importFile" && e.target.files[0]) importData(e.target.files[0]);
   if(e.target.id==="hkFile" && e.target.files[0]){ const f = e.target.files[0]; e.target.value = ""; healthImport(f, +$("hkSince").value); }
 });
 /* 下のほうまでスクロールしたら、上に戻るボタンを出す */
 const toTop = $("toTop");
-const onScroll = () => { toTop.hidden = window.scrollY < 600; };
+const onScroll = () => { toTop.hidden = window.scrollY < 600 || !!S.cmp; };
 window.addEventListener("scroll", onScroll, {passive:true});
 toTop.onclick = () => window.scrollTo({top:0, behavior:"smooth"});
 $("fab").onclick = ()=>openNewRun(S.tab==="cal"?S.sel:logicalToday());
