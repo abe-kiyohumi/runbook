@@ -71,6 +71,7 @@ async function prepImage(file){
         }
         const tmp = document.createElement("canvas"); tmp.width=cw; tmp.height=h; tmp.getContext("2d").putImageData(bi,0,0);
         bg.imageSmoothingEnabled = true; bg.drawImage(tmp, 0, 20, cw*S, h*S);
+        bc._x0 = x0; bc._y = y + cuts[i]; bc._h = h; // 左端・位置・高さ（km毎のバーだけを選ぶため）
         bars.push(bc);
       }
       y = y2+1;
@@ -148,12 +149,17 @@ async function ocrOne(worker, file, setDone, opts){
   if(bars.length){
     await worker.setParameters({tessedit_pageseg_mode: o.psmBar});
     const sp = [];
+    // km毎のバーは同じ位置から始まる。左端がそろったいちばん多いまとまりだけを使う（上のカードの色の帯などを除く）
+    const groups = [];
+    for(const bc of bars){ const gr = groups.find(gq=>Math.abs(gq.x0 - bc._x0) <= 0.02*W); if(gr) gr.list.push(bc); else groups.push({x0: bc._x0, list: [bc]}); }
+    const use = new Set((groups.sort((a,b)=>b.list.length - a.list.length)[0] || {list:[]}).list);
     for(const bc of bars){
       const { data } = await worker.recognize(bc); const t = normalizeOcr(data.text).replace(/\s+/g,"");
-      barText += t + "\n";
-      const v = barPace(t); if(v) sp.push(v);
+      barText += (use.has(bc) ? "" : "（使わない）") + t + "\n";
+      // 読めなかったバーも、何本目かが分かるよう空のまま残す
+      if(use.has(bc)) sp.push(barPace(t));
     }
-    if(sp.length>=2) out._barSplits = sp;
+    if(sp.filter(v=>v!=null).length>=2) out._barSplits = repairSplits(sp, subtotalsOf(text)).filter(v=>v!=null);
     setDone();
   }
   return {out, words, text: text + (barText ? "\n--- km毎のバー ---\n" + barText : "")};
@@ -167,6 +173,33 @@ function darken(src){
   for(let k=0;k<d.length;k+=4){ const v = d[k] >= 232 ? 255 : Math.round(d[k]*0.45); d[k]=d[k+1]=d[k+2]=v; }
   g.putImageData(img,0,0);
   return c;
+}
+// 「5 km | 時間: 00:26:20」のような小計（それまでの合計時間）を読む。{5: 1580, 10: 3142}
+function subtotalsOf(text){
+  const out = {};
+  for(const line of normalizeOcr(String(text||"")).split(/\n/)){
+    const c = line.replace(/\s+/g,"");
+    const m = c.match(/(\d{1,2})km[|｜lI1]?時.?間?[:：]?(\d{1,2})[:.](\d{2})[:.](\d{2})/);
+    if(m && +m[3]<60 && +m[4]<60) out[+m[1]] = +m[2]*3600 + +m[3]*60 + +m[4];
+  }
+  return out;
+}
+/* km毎ペースの、読めなかった1本を小計から計算して埋める。
+   splits：読めなかったところが null の配列、subtotals：{5: 5kmまでの合計秒, 10: …}
+   小計どうしの間（1〜5本目、6〜10本目…）で読めなかったのが1本だけなら、小計から他の本数を引いて求める */
+function repairSplits(splits, subtotals){
+  const sp = splits.slice();
+  let prevK = 0, prevT = 0;
+  for(const k of Object.keys(subtotals||{}).map(Number).sort((a,b)=>a-b)){
+    const t = subtotals[k];
+    if(sp.length >= k && t > prevT){
+      const idx = []; let sum = 0;
+      for(let i=prevK; i<k; i++){ if(sp[i]==null) idx.push(i); else sum += sp[i]; }
+      if(idx.length===1){ const v = t - prevT - sum; if(v>=150 && v<=900) sp[idx[0]] = v; }
+    }
+    prevK = k; prevT = t;
+  }
+  return sp;
 }
 // Tesseract の結果から、語と位置を集める（分けた画像の位置を足して、画像全体での位置にする）
 function collectWords(data, dy, words){
@@ -246,7 +279,12 @@ function parseRawText(raw){
   const outs = parts.map(p=>{
     const [body, bar] = p.split(/^--- km毎のバー ---\s*$/m);
     const out = parseMiFitness(body);
-    if(bar){ const sp = bar.split(/\n/).map(l=>l.trim()).filter(Boolean).map(barPace).filter(Boolean); if(sp.length>=2) out._barSplits = sp; }
+    if(bar){
+      let sp = bar.split(/\n/).map(l=>l.trim()).filter(l=>l && !l.startsWith("（使わない）")).map(barPace);
+      while(sp.length && sp[0]==null) sp.shift();                 // 先頭・末尾の読めない行は、バー以外の帯の可能性があるので除く
+      while(sp.length && sp[sp.length-1]==null) sp.pop();
+      if(sp.filter(v=>v!=null).length>=2) out._barSplits = repairSplits(sp, subtotalsOf(body)).filter(v=>v!=null);
+    }
     return out;
   });
   return mergeOcr(outs.length ? outs : [parseMiFitness(raw)]);
@@ -622,7 +660,7 @@ function checkRun(r){
   return {issues, fields};
 }
 
-const api = {DEFAULTS, loadTesseract, prepImage, barPace, ocrOne, ocrScreenshots, mergeOcr, parseRawText, normalizeOcr, parseMiFitness, parseLayout, parseGauge, groupLines, checkRun, lastText:"", lastResults:[]};
+const api = {DEFAULTS, loadTesseract, prepImage, barPace, subtotalsOf, repairSplits, ocrOne, ocrScreenshots, mergeOcr, parseRawText, normalizeOcr, parseMiFitness, parseLayout, parseGauge, groupLines, checkRun, lastText:"", lastResults:[]};
 root.RunOcr = api;
 if(typeof module!=="undefined") module.exports = api;
 })(typeof window!=="undefined" ? window : globalThis);
