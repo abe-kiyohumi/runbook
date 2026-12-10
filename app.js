@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.13";
+const APP_VERSION = "2.14";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -150,11 +150,12 @@ function render(){
   $("dowRow").hidden = S.tab!=="cal";
   $("prev").hidden = $("next").hidden = $("todayBtn").hidden = $("verLabel").hidden = S.tab!=="cal";
   $("verLabel").textContent = `v${APP_VERSION}`;
-  $("fab").hidden = !!S.cmp; // 比べる記録を選んでいる間は、下の「比べる」ボタンと重ならないよう隠す
+  $("fab").hidden = !!S.cmp || S.tab==="set"; // 比べる記録を選んでいる間と設定タブでは隠す
   if(S.cmp) $("toTop").hidden = true;
   const main = $("main");
   if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = renderCal(); }
   else if(S.tab==="weeks"){ $("monthLabel").textContent = "週のまとめ"; main.innerHTML = renderWeeks(); }
+  else if(S.tab==="set"){ $("monthLabel").textContent = "設定"; main.innerHTML = renderSettings(); }
   else { $("monthLabel").textContent = "ランの記録"; main.innerHTML = renderLog(); }
   updateSyncBar();
 }
@@ -253,6 +254,10 @@ function renderLog(){
     <div class="stat"><b class="num">${list.length}</b><span>回</span></div>
     <div class="stat"><b class="num">${r1(km28)}</b><span>直近4週 km</span></div>
     <div class="stat"><b class="num">${r1(total)}</b><span>累計 km</span></div></div></div>`;
+  return storeNote()+head+(list.length>=2?trendsHtml(list):"")+logListHtml(list);
+}
+/* 設定タブ：記録そのもの以外（同期・相談用プロフィール・ヘルスケアの取り込み・バックアップ・データの引っ越し） */
+function renderSettings(){
   const prof = `<div class="section"><div class="card"><b>相談用プロフィール</b>
     <div class="small muted">AIに相談する文章の先頭に入ります。目標や走れる日数が変わったら書き換えてください。</div>
     <div class="field"><label for="profTxt">プロフィール</label><textarea id="profTxt" rows="7">${esc(getProfile())}</textarea></div>
@@ -271,6 +276,9 @@ function renderLog(){
     <div class="field"><label for="moveTxt">コピーしたデータを貼り付け</label><textarea id="moveTxt" rows="3" placeholder="ここに貼り付け"></textarea></div>
     <button class="btn ghost" id="moveIn">貼り付けて取り込む</button>
     <div class="small muted">${standalone ? "今はホーム画面のアプリで開いています。" : "今はSafariで開いています。"}記録 ${Object.keys(DB.runs).length}件・予定 ${Object.keys(DB.plans).length}件</div></div></div>`;
+  return storeNote() + backup + `<div class="section small muted" style="text-align:center">ランニング手帳 v${APP_VERSION}</div>`;
+}
+function logListHtml(list){
   let out = "";
   if(!list.length) out = `<div class="empty">まだ記録がありません。右下の＋からMi Fitnessのスクリーンショットを選ぶと、距離・ペース・心拍などを読み取って記録します。</div>`;
   // 並べ替えは表示だけ。日付順のときだけ月の見出しを付ける
@@ -292,7 +300,7 @@ function renderLog(){
       ${list.length>=2?`<button class="btn ghost" data-cmp-toggle="1" style="flex:none">${S.cmp?"比べるのをやめる":"記録を比べる"}</button>`:""}</div>
     ${S.cmp?`<div class="note">比べたい記録を${RunViz.MAX_SERIES}件まで選んでください（2件以上）。</div>`:""}` : "";
   const bar = S.cmp ? `<div class="cmpbar"><span class="num">${S.cmp.length}件 選択中</span><button class="btn primary" data-cmp-go="1"${S.cmp.length<2?" disabled":""}>比べる</button></div>` : "";
-  return storeNote()+head+(list.length>=2?trendsHtml(list):"")+`<div class="section">${ctl}${out}${bar}</div>`+backup;
+  return `<div class="section">${ctl}${out}${bar}</div>`;
 }
 
 /* 推移グラフ（距離・平均ペース・平均心拍）。1つのグラフに1つの量だけ（目盛りを2つ持つグラフにしない） */
@@ -1116,7 +1124,7 @@ document.addEventListener("click", e=>{
     });
     return;
   }
-  if(e.target.id==="syncBar"){ S.tab = "log"; render(); const el = $("syncSection"); if(el) el.scrollIntoView({block:"start"}); return; }
+  if(e.target.id==="syncBar"){ S.tab = "set"; render(); const el = $("syncSection"); if(el) el.scrollIntoView({block:"start"}); return; }
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
