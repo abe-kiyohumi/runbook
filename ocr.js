@@ -118,7 +118,8 @@ async function ocrOne(worker, file, setDone, opts){
   let text = "";
   const words = [];
   for(let i=0;i<pieces.length;i++){
-    const { data } = await worker.recognize(pieces[i]);
+    // 薄い灰色の文字（日付・見出しなど）を濃くした写しで読む。元の画像はメーターの読み直しに使う
+    const { data } = await worker.recognize(darken(pieces[i]));
     text += data.text + "\n";
     collectWords(data, offsets[i], words);
     setDone();
@@ -157,6 +158,16 @@ async function ocrOne(worker, file, setDone, opts){
   }
   return {out, words, text: text + (barText ? "\n--- km毎のバー ---\n" + barText : "")};
 }
+// 薄い灰色を濃くする（白い背景はそのまま）。地図を白く塗ると画像全体が白っぽくなり、
+// 灰色の小さな文字が背景と見なされて読まれなくなるため
+function darken(src){
+  const c = document.createElement("canvas"); c.width = src.width; c.height = src.height;
+  const g = c.getContext("2d", {willReadFrequently:true}); g.drawImage(src, 0, 0);
+  const img = g.getImageData(0,0,c.width,c.height), d = img.data;
+  for(let k=0;k<d.length;k+=4){ const v = d[k] >= 232 ? 255 : Math.round(d[k]*0.45); d[k]=d[k+1]=d[k+2]=v; }
+  g.putImageData(img,0,0);
+  return c;
+}
 // Tesseract の結果から、語と位置を集める（分けた画像の位置を足して、画像全体での位置にする）
 function collectWords(data, dy, words){
   for(const b of (data && data.blocks) || []) for(const p of b.paragraphs || []) for(const l of p.lines || []) for(const w of l.words || []){
@@ -166,7 +177,8 @@ function collectWords(data, dy, words){
 }
 // メーター（見出しの上の丸い部分）を切り出し、拡大して読み直す
 async function readGauge(worker, pieces, offsets, W, box, o){
-  const cx = (box.x0+box.x1)/2, gw = Math.round(0.30*W), gh = Math.round(0.24*W);
+  // 実際の画面では、数値は見出しの約0.19W上、言葉（向上など）は約0.13W上にある（W：画像の横幅）
+  const cx = (box.x0+box.x1)/2, gw = Math.round(0.32*W), gh = Math.round(0.30*W);
   const gy = box.y0 - gh;                        // 画像全体での上端（見出しの上、メーターのあたり）
   let pi = offsets.length-1; while(pi>0 && offsets[pi] > gy) pi--;
   const src = pieces[pi], top = gy - offsets[pi];
@@ -184,9 +196,8 @@ async function readGauge(worker, pieces, offsets, W, box, o){
   await worker.setParameters({tessedit_pageseg_mode: "6"});
   // 数値：メーター全体を、濃い文字だけ残して読む（色の輪は消える）
   const a = await worker.recognize(crop(cx - gw/2, top, gw, gh, 110));
-  // 言葉（向上など）：輪の切れ目にある下側だけを、薄い灰色の文字も残して読む
-  await worker.setParameters({tessedit_pageseg_mode: "7"});
-  const sw = Math.round(0.2*W), b = await worker.recognize(crop(cx - sw/2, top + Math.round(0.52*gh), sw, Math.round(0.30*gh), 200));
+  // 言葉（向上など）：輪に掛からない幅で切り出し、薄い灰色の文字も残して読む（数値の下端が入っても読めるよう、数行として読む）
+  const sw = Math.round(0.16*W), b = await worker.recognize(crop(cx - sw/2, box.y0 - offsets[pi] - Math.round(0.17*W), sw, Math.round(0.085*W), 200));
   await worker.setParameters({tessedit_pageseg_mode: o.psmBody});
   const va = parseGauge(a.data.text), vb = parseGauge(b.data.text);
   return {val: va.val, status: vb.status || va.status};
@@ -353,6 +364,7 @@ const LABELS = [
   ["maxStrideCm", /最大スト(?:ライド)?/, "stride"],
   ["strideCm", /平均スト(?:ライド)?/, "stride"],
   ["vitality", /活.?スコア/, "signed"],
+  ["recoveryHours", /[回可]復/, "hours"],
   ["trainingLoad", /負荷/, "load"]
 ];
 const KIND = {
@@ -360,6 +372,7 @@ const KIND = {
   pace: t => { const m = t.match(/(\d{1,2})['’](\d{2})/); if(!m) return null; const v = +m[1]*60 + +m[2]; return +m[2]<60 && v>=120 && v<=1200 ? v : null; },
   kcal: t => intIn(t, 1, 5000), hr: t => intIn(t, 40, 230), steps: t => intIn(t, 50, 100000),
   cad: t => intIn(t, 60, 260), stride: t => intIn(t, 30, 250), load: t => intIn(t, 0, 1000),
+  hours: t => /^[+\-]/.test(t.trim()) ? null : intIn(t, 0, 200),
   signed: t => { if(/[:'’]/.test(t)) return null; const m = t.match(/([+\-]?)\s*(\d{1,3})(?!\d)/); return m ? (m[1]==="-"?-1:1) * +m[2] : null; }
 };
 function intIn(t, lo, hi){ if(/[:'’]|\d[.,]\d/.test(t)) return null; const m = t.match(/\d+/); if(!m) return null; const v = +m[0]; return v>=lo && v<=hi ? v : null; }
@@ -428,8 +441,19 @@ function parseLayout(words, W){
       }
     }
   }
-  // 距離：Mi Fitness の番号（9〜11桁）と同じ行の、その左の数字（例「4 27」「1 2 34」「6.18」）
+  // 距離：画面でいちばん大きな文字。語の高さが全体の中ほどの値の1.8倍以上ある数字を、左から順につなげる
+  const hs = lines.flatMap(L=>L.ws.map(w=>w.h)).sort((a,b)=>a-b), mh = hs[Math.floor(hs.length/2)] || 1;
   for(const L of lines){
+    const big = L.ws.filter(w=>w.h >= 1.8*mh && /\d/.test(w.t) && !/[:'’\/]/.test(w.t));
+    if(!big.length) continue;
+    const t = big.map(w=>compact(w.t)).join(" ");
+    let m = t.match(/(\d{1,2})\s*[.,。]\s*(\d{2})/), v = m ? +(m[1]+"."+m[2]) : null;
+    if(v==null){ const d = t.replace(/\D/g,""); if(d.length===3||d.length===4) v = +(d.slice(0,-2)+"."+d.slice(-2)); }
+    if(v!=null && v>0.1 && v<100){ out.distanceKm = v; }
+    break;
+  }
+  // 予備：Mi Fitness の番号（9〜11桁）と同じ行の、その左の数字（例「4 27」「1 2 34」「6.18」）
+  for(const L of out.distanceKm!=null ? [] : lines){
     const id = L.ws.findIndex(w=>/\d{9,11}/.test(compact(w.t)));
     const left = id>=0 ? L.ws.slice(0,id) : (/^\D{0,2}\d{1,2}[.,]\d{2}\.{0,3}\D{0,3}$/.test(L.c) ? L.ws : null);
     if(!left || !left.length) continue;
@@ -475,10 +499,11 @@ function parseLayout(words, W){
   // 最大酸素摂取量：「52 ml/kg/min」の形。同じ行の右の数字はトレーニング負荷
   for(const L of lines){
     // 「ml/kg/min」は「mi/kg/min」「mgmin」などと読まれることがある
-    const m = L.c.match(/(\d{2})m[il1|]?\/?k?g\/?m[il1|]?n(\d{1,4})?/i) || L.c.match(/(\d{2})m[il1|]\/?kg()/i);
+    const m = L.c.match(/(\d{2})m.{0,3}g.{0,3}?n/i) || L.c.match(/(\d{2})m[il1|]\/?kg/i);
     if(!m) continue;
     if(+m[1]>=15 && +m[1]<=95) out.vo2max = +m[1];
-    if(m[2]!=null && out.trainingLoad==null) out.trainingLoad = +m[2];
+    const rest = (L.c.slice(m.index + m[0].length).match(/\d{1,4}/) || [])[0];
+    if(rest!=null && out.trainingLoad==null) out.trainingLoad = +rest;
     break;
   }
   // 評価と程度：「最大酸素摂取量 良好」「トレーニング負荷 適度」
@@ -580,10 +605,12 @@ function checkRun(r){
   // 4. 平均 ≦ 最大
   if(n(r.avgHr) && n(r.maxHr) && r.avgHr > r.maxHr) add(["avgHr","maxHr"], `平均心拍（${r.avgHr}）が最大心拍（${r.maxHr}）より大きくなっています。`);
   if(n(r.cadence) && n(r.maxCadence) && r.cadence > r.maxCadence) add(["cadence","maxCadence"], `平均ケイデンス（${r.cadence}）が最大（${r.maxCadence}）より大きくなっています。`);
-  // 5. 歩幅(m) × ケイデンス(歩/分) ÷ 60 ≒ 平均の速さ(m/秒)（15%超のズレ）
+  // 5. 歩幅(m) × ケイデンス(歩/分) ÷ 60 と、平均の速さ(m/秒) の比
+  //    Mi Fitness のストライドで計算すると、実際の速さの7割台になる（本人の記録で確認）。
+  //    そのため一致は求めず、6割〜115%の範囲を外れたら（どちらかの桁の読み違いなど）要確認にする
   if(n(r.strideCm) && n(r.cadence) && dist && dur){
-    const speed = dist*1000/dur, est = r.strideCm/100 * r.cadence/60;
-    if(Math.abs(est - speed)/speed > 0.15) add(["strideCm","cadence"], `ストライド${r.strideCm}cm×ケイデンス${r.cadence}から計算した速さが、距離÷時間と合いません。`);
+    const speed = dist*1000/dur, est = r.strideCm/100 * r.cadence/60, ratio = est/speed;
+    if(ratio < 0.6 || ratio > 1.15) add(["strideCm","cadence"], `ストライド${r.strideCm}cm×ケイデンス${r.cadence}から計算した速さが、距離÷時間と大きく合いません。`);
   }
   // 6. 歩数 ≒ ケイデンス × 時間(分)（10%超のズレ）
   if(n(r.steps) && n(r.cadence) && dur){
