@@ -230,3 +230,29 @@ test("採点：表には件数と割合だけが入り、値そのものは入�
   for(const v of ["7.31", "73.1", "2777", "163"]) assert.ok(!md.includes(v), `表に値 ${v} が入っている`);
   assert.match(md, /66\.7%/);
 });
+
+/* ---------- アプリの記録を正解として使う（score.js） ---------- */
+test("記録から正解を作る：値のある採点項目だけを取り出す", () => {
+  const r = {date: "2026-10-31", startAt: "2026-10-31 23:22", distanceKm: 5.02, durationSec: 2010, paceSec: 400, avgHr: 152, maxHr: null,
+             splits: [], hrZones: {warmup: 130, intensive: 300, aerobic: 1200, anaerobic: 300}, rpe: 4, memo: "x", type: "easy"};
+  const t = score.truthFromRun(r);
+  assert.deepEqual(Object.keys(t).sort(), ["avgHr", "distanceKm", "durationSec", "paceSec", "startAt"]); // 空の項目・体感・メモは入れない。ゾーンは5つ揃わないと入れない
+  assert.deepEqual(score.truthFromRun(null), {});
+});
+test("記録を探す：読み取った開始日時と同じか、10分以内でいちばん近い記録", () => {
+  const runs = {a: {startAt: "2026-10-31 23:22"}, b: {startAt: "2026-10-31 23:40"}, c: {startAt: "2026-11-01 23:22"}, d: {date: "2026-10-31"}};
+  assert.equal(score.findRun(runs, "2026-10-31 23:22")[0], "a");
+  assert.equal(score.findRun(runs, "2026-10-31 23:30")[0], "a");   // 8分差
+  assert.equal(score.findRun(runs, "2026-10-31 23:36")[0], "b");   // 4分差のほうが近い
+  assert.equal(score.findRun(runs, "2026-10-31 22:00"), null);     // 10分より離れている
+  assert.equal(score.findRun(runs, null), null);                    // 開始日時が読めなかった
+});
+test("記録を正解にした採点：確認画面の文字（33:30 など）でも採点できる", () => {
+  const truth = {distanceKm: 5.02, durationSec: "33:30", paceSec: "6:40", splits: "6:45 6:38", hrZones: {warmup: "2:10", intensive: "5:00", aerobic: "20:00", anaerobic: "5:00", vo2max: "1:20"}};
+  const res = score.scoreCase(EXPECTED, truth);
+  assert.equal(res.durationSec.status, "ok");
+  assert.equal(res.paceSec.status, "ok");
+  assert.equal(res.hrZones.status, "ok");
+  assert.equal(res.splits.status, "wrong"); // 正解は2本だけ書いた
+  assert.equal(res.splits.itemsOk, 2);
+});
