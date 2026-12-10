@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.14";
+const APP_VERSION = "2.15";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -318,6 +318,7 @@ function trendsHtml(list){
     <div class="flabel">平均ペース（/km・上ほど速い）</div>${RunViz.trendSvg(pts("paceSec", lab), {title:"平均ペースの推移", fmt:fmtPace, invert:true, unit:"/km"})}
     <div class="flabel">平均心拍数（bpm）</div>${RunViz.trendSvg(pts("avgHr", lab), {title:"平均心拍数の推移", fmt:v=>`${Math.round(v)}`, unit:"bpm"})}
     <div class="small muted">点を押すと、その日の値が出ます。心拍は気温や体調でも上下します。</div>
+    <button class="btn ghost" data-consult-log="${days}">この推移をAIに相談する</button>
     ${es.length?`<details><summary class="small">数値で見る</summary><table class="viz-table"><tr><th>日付</th><th class="num">km</th><th class="num">ペース</th><th class="num">平均心拍</th></tr>${rows}</table></details>`:""}</div></div>`;
 }
 const runName = r => `${md(r.date)} ${r.distanceKm!=null?r1(r.distanceKm)+"km":""}`.trim();
@@ -336,15 +337,19 @@ function openCompare(ids){
     {key:"avgHr", label:"平均心拍数", fmt:v=>`${v} bpm`},
   ]);
   const table = `<table class="viz-table"><tr><th></th>${series.map(se=>`<th class="num">${esc(se.name)}</th>`).join("")}</tr>${BASIC.map(([l,k,f])=>`<tr><td>${l}</td>${series.map(se=>`<td class="num">${se.run[k]!=null?esc(f(se.run[k])):"—"}</td>`).join("")}</tr>`).join("")}</table>`;
+  consultCtx = {scope:"multi", ids:ids.slice(), purpose:"growth"};
   openSheet(`<div class="row between"><h3>記録を比べる</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
-    <div class="card">${RunViz.legendHtml(series)}${bars}${table}</div>${radar}`);
+    <div class="card">${RunViz.legendHtml(series)}${bars}${table}</div>${radar}
+    <button class="btn ghost" data-consult="1">この比較をAIに相談する</button>`);
 }
 // B. 同じくらいの距離のランを古い順に並べて、ペースと心拍の変化を見る
 const SIM_PCTS = [5, 10, 20];
+let consultCtx = null; // 比較・同じくらいの距離の画面から「AIに相談」するときの対象
 function openSimilar(id){
   const base = DB.runs[id]; if(!base || base.distanceKm==null) return;
   const pct = UI.simPct || 10;
   const es = RunViz.similarRuns(Object.entries(DB.runs), id, pct);
+  consultCtx = {scope:"multi", ids:es.map(([i])=>i), similar:{km:base.distanceKm, pct}, purpose:"growth"};
   const lab = r => `${r1(r.distanceKm)}km`;
   const rows = es.map(([rid,r])=>`<tr${rid===id?' class="cur"':""}><td class="num">${r.date.slice(2).replace(/-/g,"/")}</td><td class="num">${r1(r.distanceKm)}</td><td class="num">${fmtPace(r.paceSec)}</td><td class="num">${r.avgHr??"—"}</td></tr>`).join("");
   openSheet(`<div class="row between"><h3>同じくらいの距離のラン</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
@@ -354,7 +359,8 @@ function openSimilar(id){
     <div class="flabel">平均ペース（/km・上ほど速い）</div>${RunViz.trendSvg(es.map(([,r])=>({date:r.date, y:r.paceSec, label:lab(r)})), {title:"平均ペースの変化", fmt:fmtPace, invert:true, unit:"/km"})}
     <div class="flabel">平均心拍数（bpm）</div>${RunViz.trendSvg(es.map(([,r])=>({date:r.date, y:r.avgHr, label:lab(r)})), {title:"平均心拍数の変化", fmt:v=>`${Math.round(v)}`, unit:"bpm"})}
     <div class="small muted">同じペースで心拍が下がっていく、または同じ心拍でペースが上がっていくのが、走力が上がっているしるしです。気温や体調の影響も受けるので、1回ごとの上下より流れを見てください。</div>
-    <table class="viz-table"><tr><th>日付</th><th class="num">km</th><th class="num">ペース</th><th class="num">平均心拍</th></tr>${rows}</table></div>`);
+    <table class="viz-table"><tr><th>日付</th><th class="num">km</th><th class="num">ペース</th><th class="num">平均心拍</th></tr>${rows}</table></div>
+    ${es.length>=2?`<button class="btn ghost" data-consult="1">この変化をAIに相談する</button>`:""}`);
 }
 
 function renderWeeks(){
@@ -403,7 +409,7 @@ function weekCard(mon){
   }
   const canGen = st.runs.length || st.plans.length;
   const genBtn = canGen ? `<button class="btn ${w?"ghost":"primary"}" data-gen="${mon}">${w?"作り直す":isCur?"途中までの内容でまとめる":"まとめを作る"}</button>` : "";
-  const askBtn = canGen ? `<div class="btns"><button class="btn ghost" data-ask="${mon}">AIに相談する文章を作る</button><button class="btn ghost" data-paste="${mon}">AIの回答を予定に反映</button></div>` : "";
+  const askBtn = canGen ? `<div class="btns"><button class="btn ghost" data-ask="${mon}">AIに相談する</button><button class="btn ghost" data-paste="${mon}">AIの回答を予定に反映</button></div>` : "";
   return `<div class="card">${head}${body}${genBtn}${askBtn}</div>`;
 }
 
@@ -492,7 +498,7 @@ function openRun(id){
       <div class="stat"><b class="num">${r.strideCm??"—"}</b><span>ストライド cm</span></div>
     </div>
     ${RunViz.hasRadar(r)?`<div class="card"><div class="flabel">トレーニングの六角形</div>${RunViz.radarBlock([{run:r, name:runName(r)}], RunViz.radarScale(Object.values(DB.runs)))}</div>`:""}
-    ${r.distanceKm!=null && Object.keys(DB.runs).length>=2?`<button class="btn ghost" data-similar="${esc(id)}">同じくらいの距離のランと比べる</button>`:""}
+    <div class="btns">${r.distanceKm!=null && Object.keys(DB.runs).length>=2?`<button class="btn ghost" data-similar="${esc(id)}">同じくらいの距離と比べる</button>`:""}<button class="btn ghost" data-consult-run="${esc(id)}">この回をAIに相談</button></div>
     ${splits.length?`<div class="card"><div class="flabel">km毎のペース</div><div class="splits">${splits.map((s,i)=>`<div class="split num"><span>${i+1}</span><div class="bar"><i style="width:${30+70*(maxS-s)/Math.max(1,maxS-minS)}%"></i></div><span>${fmtPace(s)}</span></div>`).join("")}</div></div>`:""}
     ${zTot?`<div class="card"><div class="flabel">心拍ゾーン（Mi Fitness判定）</div><div class="splits">${zlist.filter(([z])=>zones[z]).map(([z,l])=>`<div class="split num" style="grid-template-columns:96px minmax(0,1fr) 48px"><span>${l}</span><div class="bar"><i style="width:${zones[z]/zTot*100}%;background:var(--c-threshold)"></i></div><span>${fmtDur(zones[z])}</span></div>`).join("")}</div><div class="small muted">手首の光学式心拍のため、明らかに外れた値はまとめで除外します。</div></div>`:""}
     <div class="small muted num">${[...effectBits(r), r.calories?`${r.calories} kcal`:"", r.steps?`${r.steps}歩`:"", r.bestPaceSec?`最高ペース ${fmtPace(r.bestPaceSec)}`:"", r.maxStrideCm?`最大ストライド ${r.maxStrideCm}cm`:""].filter(Boolean).join(" ・ ")}</div>
@@ -847,32 +853,30 @@ const getProfile = () => DB.profile || DEFAULT_PROFILE;
 
 function runDetail(r){
   const p = DB.plans[r.date];
+  const z = r.hrZones, zTot = z ? ZONES.reduce((a,[k])=>a+(z[k]||0),0) : 0;
+  const missing = RunViz.hasRadar(r) ? RunViz.AXES.filter(a=>r[a.key]==null).map(a=>a.label) : [];
   return [
     `■ ${mdw(r.date)} ${String(r.startAt||"").slice(11,16)}開始　種類：${TYPES[runTypeOf(r)].label}（予定：${p?(TYPES[p.type]||TYPES.easy).label+(p.distanceKm?" "+p.distanceKm+"km":"")+(p.pace?" "+p.pace+"/km":""):"なし"}）`,
-    `距離 ${r.distanceKm??"?"}km／時間 ${fmtDur(r.durationSec)}／平均ペース ${fmtPace(r.paceSec)}/km`,
+    `距離 ${r.distanceKm??"?"}km／時間 ${fmtDur(r.durationSec)}／平均ペース ${fmtPace(r.paceSec)}/km${r.bestPaceSec?`／最高ペース ${fmtPace(r.bestPaceSec)}/km`:""}`,
     `心拍 平均${r.avgHr??"?"}・最大${r.maxHr??"?"}${hrSuspicious(r)?"（手首計測の誤差の可能性あり）":""}／ケイデンス ${r.cadence??"?"}／ストライド ${r.strideCm??"?"}cm`,
     (r.splits||[]).length ? `km毎ペース：${r.splits.map(fmtPace).join(" ")}` : "",
-    r.hrZones ? `心拍ゾーン（Mi Fitness）：ウォームアップ${fmtDur(r.hrZones.warmup)||"0"} インテンシブ${fmtDur(r.hrZones.intensive)||"0"} 有酸素${fmtDur(r.hrZones.aerobic)||"0"} 無酸素${fmtDur(r.hrZones.anaerobic)||"0"} 最大${fmtDur(r.hrZones.vo2max)||"0"}` : "",
+    zTot ? `心拍ゾーン（Mi Fitness）：${ZONES.map(([k,l])=>`${l} ${fmtDur(z[k]||0)}（${Math.round((z[k]||0)/zTot*100)}%）`).join("、")}` : "",
     [...effectBits(r), r.calories?`活動 ${r.calories}kcal`:""].filter(Boolean).join("／"),
+    missing.length ? `記録なし：${missing.join("・")}（推測で埋めないでください）` : "",
     `体感強度 ${r.rpe??"未入力"}/10／疲労度 ${r.fatigue??"未入力"}/5／痛み・違和感 ${hasPain(r)?"あり":"なし"}${r.memo?`／メモ：${r.memo}`:""}`
   ].filter(Boolean).join("\n");
 }
 function planList(days){
   return days.map(d=>{ const p = DB.plans[d]; return `${d}（${WD[dow(d)]}） ${p ? `${(TYPES[p.type]||TYPES.easy).label}${p.distanceKm?" "+p.distanceKm+"km":""}${p.durationMin?" "+p.durationMin+"分":""}${p.pace?" "+p.pace+"/km":""}${p.note?"（"+p.note+"）":""}` : "予定なし"}`; }).join("\n");
 }
-function buildConsultText(mon){
-  const st = weekStats(mon);
-  const days = st.days, next = [...Array(7)].map((_,i)=>addDays(mon,7+i));
-  const isCur = mon===mondayOf(logicalToday());
-  const hist = [1,2,3,4].map(i=>{ const m = addDays(mon,-7*i); const s = weekStats(m); return `${md(m)}〜${md(addDays(m,6))}：${r1(s.km)}km／${s.runs.length}回／最長${r1(s.longest)}km／体感強度平均${s.avgRpe?r1(s.avgRpe):"—"}／疲労度最大${s.maxFatigue??"—"}`; }).join("\n");
-  const w = DB.weeks[mon];
-  return `あなたは市民ランナーのランニングコーチです。下のデータをもとに、この週の振り返りと、来週の予定の見直しをしてください。
 
-【ランナー】
-${getProfile()}
-
-【守ってほしいルール】
-・医療的な診断はしない。痛み・違和感の記録があれば、走るメニューより先に休むことを提案し、続くなら受診を勧める
+/* ---------- AIに相談（Issue #2）----------
+   対象（scope）：run＝1回／week＝1週間／period＝期間／multi＝選んだ記録
+   目的（purpose）：review＝振り返り／next＝次回の練習目標／week＝来週の予定の見直し／plan4＝4週間の目標・予定案／growth＝成長の具合
+   文章はこの端末の中だけで作る。AIのAPIや外部のサーバーは使わない */
+const SCOPES = [["run","1回の記録"],["week","1週間"],["period","期間を指定"],["multi","選んだ記録"]];
+const PURPOSES = [["review","振り返り"],["next","次回の練習目標"],["week","来週の予定の見直し"],["plan4","4週間の目標・予定案"],["growth","成長の具合（比較・推移）"]];
+const SAFETY_RULES = `・医療的な診断はしない。痛み・違和感の記録があれば、走るメニューより先に休むことを提案し、続くなら受診を勧める
 ・週間走行距離は前週の実績から+10%以内。ロング走は直近の最長+2kmまで。3週伸ばしたら1週落とす
 ・直近4週の合計が60km未満のうちは、ポイント練習（閾値走・インターバル・レースペース走・ロング）は週1回まで
 ・距離とペースを同じ週に同時に上げない。ペースを上げるのは、設定より速く楽に走れた回が2〜3回続いたときだけ
@@ -880,33 +884,92 @@ ${getProfile()}
 ・手首の光学式心拍は誤作動することがある。明らかにおかしい値は除外して、除外したと書く
 ・安静時心拍が普段より5以上高い日や、睡眠が6時間未満の日が続いていれば、疲労のサインとして負荷を上げない理由に使う
 ・体重の増減を理由に食事制限や減量を勧めない
-・指摘は3つまで。数値の根拠をつける
-
-【この週】${md(mon)}〜${md(addDays(mon,6))}${isCur?"（まだ途中）":""}
-合計 ${r1(st.km)}km／${st.runs.length}回／平均ペース ${fmtPace(st.avgPace)}/km／平均心拍 ${st.avgHr?Math.round(st.avgHr):"—"}
-予定 ${r1(st.planKm)}km、予定日の実施 ${st.doneDays}/${st.planRuns}回
-日付は朝5時区切り（5時より前に走った分は前日扱い）。
-
-【この週の予定】
-${planList(days)}
-
-【この週のラン】
-${st.runs.map(runDetail).join("\n\n") || "走っていません"}
-
-【体の記録（ヘルスケアから）】
-${bodyConsult(mon)}
-
-【それより前の4週】
-${hist}
-
-【来週の今の予定】
-${planList(next)}
-${w ? `\n【アプリの自動判定（参考）】\n${w.headline}／${w.proposalReason}` : ""}
-
-【回答の形式】
-1. この週の振り返り（良かった点・次に変える点）
-2. 来週の予定の見直し案と、その理由
-3. 最後に、来週の予定を次の形式だけで書いた「予定変更」ブロック。変更しない日も含めて7日分すべて書く。種類は イージー／リカバリー／ロング／閾値走／インターバル／レースペース／休み のどれか。
+・書かれていない項目や「記録なし」の項目は、無いものとして扱い、推測で埋めない
+・回復時間は「大きいほど回復に時間がかかる」という意味で、大きいほど良いわけではない
+・指摘は3つまで。数値の根拠をつける`;
+const daysBetween = (from, to) => { const out = []; for(let d=from; d<=to && out.length<400; d=addDays(d,1)) out.push(d); return out; };
+const runsBetween = (from, to) => Object.entries(DB.runs).filter(([,r])=>r.date>=from && r.date<=to).sort((a,b)=>String(a[1].date+a[1].startAt).localeCompare(String(b[1].date+b[1].startAt)));
+// 対象の記録と、その期間
+function consultTarget(o){
+  let entries = [], from, to, title;
+  if(o.scope==="run"){ const r = DB.runs[o.id]; if(r){ entries = [[o.id, r]]; from = to = r.date; } title = r ? `${mdw(r.date)}の1回` : "（記録が見つかりません）"; }
+  else if(o.scope==="week"){ from = o.mon; to = addDays(o.mon, 6); entries = runsBetween(from, to); title = `${md(from)}〜${md(to)}の1週間${o.mon===mondayOf(logicalToday())?"（まだ途中）":""}`; }
+  else if(o.scope==="period"){ from = o.from <= o.to ? o.from : o.to; to = o.from <= o.to ? o.to : o.from; entries = runsBetween(from, to); title = `${from}〜${to}`; }
+  else { entries = (o.ids||[]).map(id=>[id, DB.runs[id]]).filter(([,r])=>r).sort((a,b)=>String(a[1].date+a[1].startAt).localeCompare(String(b[1].date+b[1].startAt)));
+    if(entries.length){ from = entries[0][1].date; to = entries[entries.length-1][1].date; }
+    title = o.similar ? `距離 ${r1(o.similar.km)}km の ±${o.similar.pct}% に入るラン ${entries.length}回` : `選んだ記録 ${entries.length}回`; }
+  return {entries, from, to, title};
+}
+// 体の記録（ヘルスケア）を、期間に合わせて。長い期間は毎日の行を出さず平均だけにする
+function bodyConsultRange(from, to){
+  if(!from) return "記録なし";
+  const days = daysBetween(from, to).filter(d=>DB.body[d]);
+  const avgOf = list => { const f = k => { const v = list.map(b=>b[k]).filter(x=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; };
+    return [f("restingHr")!=null?`安静時心拍 ${Math.round(f("restingHr"))}`:"", f("sleepMin")!=null?`睡眠 ${fmtSleep(f("sleepMin"))}`:"", f("weight")!=null?`体重 ${r1(f("weight"))}kg`:""].filter(Boolean).join("／"); };
+  const before = daysBetween(addDays(from,-28), addDays(from,-1)).map(d=>DB.body[d]).filter(Boolean);
+  const lines = days.length <= 14 ? days.map(d=>`${md(d)}（${WD[dow(d)]}） ${bodyBits(DB.body[d]).join("／")}`) : (days.length ? [`この期間の平均（${days.length}日分）：${avgOf(days.map(d=>DB.body[d]))}`] : []);
+  if(!lines.length && !before.length) return "記録なし";
+  return [...lines, before.length ? `その前の4週の平均：${avgOf(before)}` : ""].filter(Boolean).join("\n") || "記録なし";
+}
+// 1週ごとの推移（距離・平均ペース・平均心拍）
+function weeklyTrend(from, to){
+  let start = mondayOf(from), end = mondayOf(to);
+  if(addDays(start, 7*7) > end) start = addDays(end, -7*7);   // 短い期間でも8週分は見せる
+  const out = [];
+  for(let m=start; m<=end; m=addDays(m,7)){ const s = weekStats(m); out.push(`${md(m)}〜：${r1(s.km)}km／${s.runs.length}回／平均ペース ${fmtPace(s.avgPace)}/km／平均心拍 ${s.avgHr?Math.round(s.avgHr):"—"}`); }
+  return out.join("\n");
+}
+// 選んだ記録を1行ずつ並べた比較表
+function compareLines(entries){
+  const v = (x, f) => x==null ? "記録なし" : (f ? f(x) : x);
+  return entries.map(([,r])=>`${r.date} ${v(r.distanceKm)}km／${fmtPace(r.paceSec)}/km／平均心拍 ${v(r.avgHr)}／最大心拍 ${v(r.maxHr)}／有酸素 ${v(r.trainingEffect)}${r.trainingEffectStatus?`（${r.trainingEffectStatus}）`:""}／無酸素 ${v(r.trainingEffectAnaerobic)}／VO2max ${v(r.vo2max)}／負荷 ${v(r.trainingLoad)}／回復 ${v(r.recoveryHours, x=>x+"時間")}／活力 ${v(r.vitality)}`).join("\n");
+}
+// 予定を書いてもらう日
+function consultPlanDays(o, t){
+  const today = logicalToday();
+  if(o.purpose==="plan4"){ const m = addDays(mondayOf(today), 7); return daysBetween(m, addDays(m, 27)); }
+  if(o.purpose==="week"){ const m = o.scope==="week" ? addDays(o.mon, 7) : addDays(mondayOf(today), 7); return daysBetween(m, addDays(m, 6)); }
+  if(o.purpose==="next"){ const s = addDays(today, 1); return daysBetween(s, addDays(s, 6)); }
+  return [];
+}
+function buildConsult(o){
+  const t = consultTarget(o);
+  const ask = {
+    review: "この記録の振り返りをしてください。心拍ゾーンの分布やトレーニング効果も見て、この練習がどういう内容だったかと、次への示唆をください。",
+    next: "この記録をもとに、次回の練習目標（種類・距離・ペースの目安・心拍の目安）を考えてください。",
+    week: "この記録の振り返りと、来週の予定の見直しをしてください。",
+    plan4: "この記録をもとに、これから4週間の目標と予定案を考えてください。",
+    growth: "比較と推移から、成長の具合（同じペースでの心拍・同じ心拍でのペースの変化）と、今後の練習目標を考えてください。",
+  }[o.purpose];
+  const today = logicalToday();
+  const ctxFrom = t.from || today, ctxTo = t.to || today;
+  const hist = [1,2,3,4].map(i=>{ const m = addDays(mondayOf(ctxTo),-7*i); const s = weekStats(m); return `${md(m)}〜${md(addDays(m,6))}：${r1(s.km)}km／${s.runs.length}回／最長${r1(s.longest)}km／体感強度平均${s.avgRpe?r1(s.avgRpe):"—"}／疲労度最大${s.maxFatigue??"—"}`; }).join("\n");
+  const planDays = consultPlanDays(o, t);
+  const parts = [`あなたは市民ランナーのランニングコーチです。下のデータをもとに答えてください。${ask}`,
+    `【ランナー】\n${getProfile()}`,
+    `【守ってほしいルール】\n${SAFETY_RULES}`];
+  let head = `【対象】${t.title}`;
+  if(o.scope==="week"){ const st = weekStats(o.mon); head += `\n合計 ${r1(st.km)}km／${st.runs.length}回／平均ペース ${fmtPace(st.avgPace)}/km／平均心拍 ${st.avgHr?Math.round(st.avgHr):"—"}\n予定 ${r1(st.planKm)}km、予定日の実施 ${st.doneDays}/${st.planRuns}回\n\n【この週の予定】\n${planList(st.days)}`; }
+  else if(t.entries.length > 1){ const km = t.entries.reduce((a,[,r])=>a+(r.distanceKm||0),0); head += `\n${t.entries.length}回／合計 ${r1(km)}km`; }
+  parts.push(head + "\n日付は朝5時区切り（5時より前に走った分は前日扱い）。");
+  parts.push(`【対象のラン】\n${t.entries.map(([,r])=>runDetail(r)).join("\n\n") || "走っていません"}`);
+  if(t.entries.length >= 2 && (o.scope==="multi" || o.purpose==="growth")) parts.push(`【比較（古い順）】\n${compareLines(t.entries)}`);
+  if(o.purpose==="growth" || o.scope==="period") parts.push(`【1週ごとの推移（距離・平均ペース・平均心拍）】\n${weeklyTrend(ctxFrom, ctxTo)}`);
+  parts.push(`【体の記録（ヘルスケアから）】\n${bodyConsultRange(t.from, t.to)}`);
+  parts.push(`【直近4週の要約（${md(mondayOf(ctxTo))}の週より前）】\n${hist}`);
+  if(planDays.length) parts.push(`【${planDays.length===28?"これから4週間":planDays.length===7&&o.purpose==="next"?"これから1週間":"来週"}の今の予定】\n${planList(planDays)}`);
+  if(o.scope==="week" && DB.weeks[o.mon]){ const w = DB.weeks[o.mon]; parts.push(`【アプリの自動判定（参考）】\n${w.headline}／${w.proposalReason}`); }
+  const fmt = {
+    review: "1. 振り返り（良かった点・気になる点）\n2. 心拍ゾーンとトレーニング効果から見た、この練習の位置づけ\n3. 次への示唆",
+    next: "1. 振り返りの要点（短く）\n2. 次回の練習目標（種類・距離・ペースの目安・心拍の目安）\n3. その理由",
+    week: "1. 振り返り（良かった点・次に変える点）\n2. 来週の予定の見直し案と、その理由",
+    plan4: "1. 4週間の目標（距離・ペース・心拍のめやす）\n2. 週ごとの方針と、その理由",
+    growth: "1. 成長の具合（同じペースでの心拍・同じ心拍でのペースの変化を、数値の根拠つきで）\n2. 気温・体調など、ほかの理由で説明できる可能性\n3. 今後の練習目標",
+  }[o.purpose];
+  let block = "";
+  if(planDays.length){
+    const all = o.purpose!=="next";
+    block = `\n${fmt.split("\n").length+1}. 最後に、予定を次の形式だけで書いた「予定変更」ブロック。${all?`${planDays[0]}〜${planDays[planDays.length-1]}の${planDays.length}日分を、変更しない日も含めてすべて書く。`:"次回の練習の日の分だけ書く。"}種類は イージー／リカバリー／ロング／閾値走／インターバル／レースペース／休み のどれか。
 \`\`\`
 予定変更
 YYYY-MM-DD 種類 距離km ペース メモ
@@ -914,33 +977,73 @@ YYYY-MM-DD 種類 距離km ペース メモ
 例：
 \`\`\`
 予定変更
-${next[0]} 休み
-${next[2]} イージー 3km 6:50-7:20 会話できる速さで
+${planDays[0]} 休み
+${planDays[Math.min(2, planDays.length-1)]} イージー 3km 6:50-7:20 会話できる速さで
 \`\`\``;
+  }
+  parts.push(`【回答の形式】\n${fmt}${block}`);
+  return {text: parts.join("\n\n"), planDays, count: t.entries.length};
 }
+// 互換：週の相談文（以前の関数名）
+const buildConsultText = mon => buildConsult({scope:"week", mon, purpose:"week"}).text;
 
-function bodyConsult(mon){
-  const days = [...Array(7)].map((_,i)=>addDays(mon,i)).filter(d=>DB.body[d]);
-  if(!days.length) return "記録なし";
-  const lines = days.map(d=>`${md(d)}（${WD[dow(d)]}） ${bodyBits(DB.body[d]).join("／")}`);
-  const prev = [1,2,3,4].map(i=>bodyWeek(addDays(mon,-7*i))).filter(b=>b.n);
-  const avg = f => { const v = prev.map(b=>b[f]).filter(x=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; };
-  const base = [avg("restingHr")!=null?`安静時心拍 ${Math.round(avg("restingHr"))}`:"", avg("sleepMin")!=null?`睡眠 ${fmtSleep(avg("sleepMin"))}`:"", avg("weight")!=null?`体重 ${r1(avg("weight"))}kg`:""].filter(Boolean);
-  return lines.join("\n") + (base.length ? `\n前の4週の平均：${base.join("／")}` : "");
+const CHATGPT_MAX = 20000; // これより長い文章は URL に入れず、コピーだけにする
+function copyText(text){
+  if(navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(()=>true).catch(()=>false);
+  return Promise.resolve(false);
 }
-function openAsk(mon){
-  const text = buildConsultText(mon);
-  openSheet(`<h3>AIに相談する</h3>
-    <div class="small muted">下の文章をコピーして、Claude・Gemini・ChatGPTのどれかに貼り付けて送ってください。回答の最後に「予定変更」が書かれていれば、そのままこのアプリに貼り付けて予定に反映できます。</div>
-    <div class="btns"><button class="btn primary" id="askCopy">コピー</button>${navigator.share?`<button class="btn ghost" id="askShare">共有</button>`:""}</div>
-    <div class="field"><label for="askTxt">相談用の文章</label><textarea id="askTxt" rows="12" readonly>${esc(text)}</textarea></div>`, ()=>{
-    $("askCopy").onclick = async()=>{
-      try{ await navigator.clipboard.writeText(text); toast("コピーしました"); }
-      catch(e){ const t = $("askTxt"); t.focus(); t.select(); toast("文章を選択しました。コピーしてください"); }
-    };
-    const sh = $("askShare"); if(sh) sh.onclick = ()=>navigator.share({text}).catch(()=>{});
-  });
+/* 相談の画面。o：{scope, purpose, id, mon, from, to, ids, similar} */
+function openConsult(o0){
+  const o = {...o0};
+  const today = logicalToday();
+  const recent = Object.entries(DB.runs).sort((a,b)=>String(b[1].date+b[1].startAt).localeCompare(String(a[1].date+a[1].startAt)));
+  if(!o.id && recent.length) o.id = recent[0][0];
+  if(!o.mon) o.mon = mondayOf(today);
+  if(!o.from){ o.to = today; o.from = addDays(today, -27); }
+  const weeks = [...Array(12)].map((_,i)=>addDays(mondayOf(today), -7*i));
+  const draw = () => {
+    const c = buildConsult(o);
+    const long = encodeURIComponent(c.text).length > CHATGPT_MAX;
+    openSheet(`<div class="row between"><h3>AIに相談する</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
+      <div class="card">
+        <div class="field"><label for="cScope">何について相談するか</label><select id="cScope">${SCOPES.filter(([k])=>k!=="multi" || (o.ids||[]).length).map(([k,l])=>`<option value="${k}"${k===o.scope?" selected":""}>${l}</option>`).join("")}</select></div>
+        ${o.scope==="run" ? `<div class="field"><label for="cRun">記録</label><select id="cRun">${recent.slice(0,60).map(([id,r])=>`<option value="${esc(id)}"${id===o.id?" selected":""}>${r.date} ${r.distanceKm!=null?r1(r.distanceKm)+"km":""} ${fmtPace(r.paceSec)}</option>`).join("")}</select></div>` : ""}
+        ${o.scope==="week" ? `<div class="field"><label for="cWeek">週</label><select id="cWeek">${(weeks.includes(o.mon)?weeks:[o.mon,...weeks]).map(m=>`<option value="${m}"${m===o.mon?" selected":""}>${md(m)}〜${md(addDays(m,6))}${m===mondayOf(today)?"（今週）":""}</option>`).join("")}</select></div>` : ""}
+        ${o.scope==="period" ? `<div class="grid2"><div class="field"><label for="cFrom">開始日</label><input type="date" id="cFrom" value="${o.from}"></div><div class="field"><label for="cTo">終了日</label><input type="date" id="cTo" value="${o.to}"></div></div>` : ""}
+        <div class="field"><label for="cPurpose">聞きたいこと</label><select id="cPurpose">${PURPOSES.map(([k,l])=>`<option value="${k}"${k===o.purpose?" selected":""}>${l}</option>`).join("")}</select></div>
+        <div class="small muted">記録 ${c.count}回分が入ります。${c.count?"":"この範囲に記録がありません。"}</div>
+      </div>
+      <div class="btns"><button class="btn primary" id="cGpt">ChatGPTで開く</button><button class="btn primary" id="cGem">Geminiで開く</button></div>
+      <div class="btns"><button class="btn ghost" id="cCopy">コピー</button>${navigator.share?`<button class="btn ghost" id="cShare">共有</button>`:""}${c.planDays.length?`<button class="btn ghost" id="cPaste">回答を予定に反映</button>`:""}</div>
+      <div class="small muted">ChatGPTは文章が入った状態で開きます${long?"（今回は文章が長いので、コピーだけします。開いた画面に貼り付けてください）":""}。Geminiは文章をコピーしてから開くので、入力欄に貼り付けて送ってください。どちらも、開けなかったときはコピー済みの文章を貼り付けて使えます。</div>
+      <div class="field"><label for="askTxt">相談用の文章</label><textarea id="askTxt" rows="10" readonly>${esc(c.text)}</textarea></div>`, ()=>{
+      const re = (k, v) => { o[k] = v; draw(); };
+      $("cScope").onchange = e=>re("scope", e.target.value);
+      $("cPurpose").onchange = e=>re("purpose", e.target.value);
+      if($("cRun")) $("cRun").onchange = e=>re("id", e.target.value);
+      if($("cWeek")) $("cWeek").onchange = e=>re("mon", e.target.value);
+      if($("cFrom")) $("cFrom").onchange = e=>{ if(e.target.value) re("from", e.target.value); };
+      if($("cTo")) $("cTo").onchange = e=>{ if(e.target.value) re("to", e.target.value); };
+      const selectAll = () => { const t = $("askTxt"); t.focus(); t.select(); };
+      // 開く処理は押した直後に同じ流れで行う（iPhoneで新しいタブが止められないように）。コピーは待たない
+      $("cGpt").onclick = ()=>{
+        copyText(c.text).then(ok=>{ if(!ok) selectAll(); });
+        if(long){ toast("文章が長いのでコピーしました。ChatGPTに貼り付けてください"); window.open("https://chatgpt.com/", "_blank"); }
+        else { window.open("https://chatgpt.com/?q=" + encodeURIComponent(c.text), "_blank"); toast("ChatGPTを開きました（文章はコピーもしてあります）"); }
+      };
+      $("cGem").onclick = ()=>{
+        copyText(c.text).then(ok=>{ if(!ok){ selectAll(); toast("文章を選択しました。コピーしてからGeminiに貼り付けてください"); } });
+        window.open("https://gemini.google.com/app", "_blank");
+        toast("コピーしました。Geminiの入力欄に貼り付けてください");
+      };
+      $("cCopy").onclick = ()=>copyText(c.text).then(ok=>{ if(ok) toast("コピーしました"); else { selectAll(); toast("文章を選択しました。コピーしてください"); } });
+      const sh = $("cShare"); if(sh) sh.onclick = ()=>navigator.share({text:c.text}).catch(()=>{});
+      const pa = $("cPaste"); if(pa) pa.onclick = ()=>openPasteDays(c.planDays, o.scope==="week" ? o.mon : null);
+    });
+  };
+  draw();
 }
+const openAsk = mon => openConsult({scope:"week", mon, purpose:"week"});
 
 const TYPE_BY_LABEL = {"イージー":"easy","ジョグ":"easy","リカバリー":"recovery","ロング":"long","ロング走":"long","閾値":"threshold","閾値走":"threshold","テンポ走":"threshold","ペース走":"threshold","インターバル":"interval","レースペース":"race","レースペース走":"race","休み":"rest","休養":"rest","完全休養":"rest"};
 function parsePlanBlock(text){
@@ -961,8 +1064,10 @@ function parsePlanBlock(text){
   return out;
 }
 
-function openPaste(mon){
-  const next = new Set([...Array(7)].map((_,i)=>addDays(mon,7+i)));
+function openPaste(mon){ openPasteDays([...Array(7)].map((_,i)=>addDays(mon,7+i)), mon); }
+/* AIの回答の「予定変更」を予定に反映する。days：書いてもらった日（それ以外の日付は件数を知らせる）、mon：週の相談のときその週 */
+function openPasteDays(days, mon){
+  const next = new Set(days);
   openSheet(`<h3>AIの回答を予定に反映</h3>
     <div class="small muted">AIの回答をまるごと貼り付けてください。「予定変更」の行（日付・種類・距離・ペース）を読み取ります。</div>
     <div class="field"><label for="pasteTxt">回答</label><textarea id="pasteTxt" rows="8" placeholder="${next.values().next().value} イージー 3km 6:50-7:20 会話できる速さで"></textarea></div>
@@ -975,11 +1080,11 @@ function openPaste(mon){
       const outside = items.filter(p=>!next.has(p.date)).length;
       area.innerHTML = `<div class="card">${items.map(p=>{ const t = TYPES[p.type]; const cur = DB.plans[p.date];
         return `<div class="prop"><b class="num">${mdw(p.date)}</b><div><div class="small muted">現在：${cur?(TYPES[cur.type]||TYPES.easy).label+(cur.distanceKm?" "+cur.distanceKm+"km":""):"なし"}</div><div><span class="tag ${t.cls}">${t.label}</span> <span class="num">${p.distanceKm?p.distanceKm+"km":""} ${p.durationMin?p.durationMin+"分":""} ${esc(p.pace)}</span></div>${p.note?`<div class="small muted">${esc(p.note)}</div>`:""}</div></div>`; }).join("")}</div>
-        ${outside?`<div class="note small">来週以外の日付が${outside}件あります。そのまま反映します。</div>`:""}
+        ${outside?`<div class="note small">相談した範囲（${md(days[0])}〜${md(days[days.length-1])}）以外の日付が${outside}件あります。そのまま反映します。</div>`:""}
         <button class="btn primary" id="pasteApply">この内容で予定を変更</button>`;
       $("pasteApply").onclick = ()=>{
         items.forEach(p=>{ if(p.type==="rest") delete DB.plans[p.date]; else DB.plans[p.date] = {date:p.date,type:p.type,distanceKm:p.distanceKm,durationMin:p.durationMin,pace:p.pace,note:p.note,source:"ai",updatedAt:jstNowText()}; });
-        if(DB.weeks[mon]) DB.weeks[mon].proposalStatus = "dismissed";
+        if(mon && DB.weeks[mon]) DB.weeks[mon].proposalStatus = "dismissed";
         persist(); closeSheet(); S.tab="cal"; const f = fromKey(items[0].date); S.view={y:f.getUTCFullYear(),m:f.getUTCMonth()}; S.sel=items[0].date; render(); toast("予定に反映しました");
       };
     };
@@ -1128,13 +1233,16 @@ document.addEventListener("click", e=>{
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
-  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-trend],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],.tab");
+  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-trend],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-consult-log],.tab");
   if(!t) return;
   if(t.dataset.trend!=null){ UI.trendDays = +t.dataset.trend; saveUI(); render(); return; }
   if(t.dataset.cmpToggle){ S.cmp = S.cmp ? null : []; render(); return; }
   if(t.dataset.cmpGo){ if(S.cmp && S.cmp.length>=2) openCompare(S.cmp); return; }
   if(t.dataset.similar){ openSimilar(t.dataset.similar); return; }
   if(t.dataset.closeSheet){ closeSheet(); return; }
+  if(t.dataset.consult){ if(consultCtx) openConsult(consultCtx); return; }
+  if(t.dataset.consultRun){ openConsult({scope:"run", id:t.dataset.consultRun, purpose:"review"}); return; }
+  if(t.dataset.consultLog!=null){ const d = +t.dataset.consultLog, to = logicalToday(); const first = Object.values(DB.runs).map(r=>r.date).sort()[0] || to; openConsult({scope:"period", from: d ? addDays(to, -(d-1)) : first, to, purpose:"growth"}); return; }
   if(t.dataset.run && S.cmp && S.tab==="log"){
     const i = S.cmp.indexOf(t.dataset.run);
     if(i>=0) S.cmp.splice(i,1); else if(S.cmp.length < RunViz.MAX_SERIES) S.cmp.push(t.dataset.run); else { toast(`比べられるのは${RunViz.MAX_SERIES}件までです`); return; }
