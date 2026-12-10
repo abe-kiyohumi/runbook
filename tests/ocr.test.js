@@ -164,8 +164,13 @@ test("チェック：平均心拍が最大心拍より大きいと要確認", ()
 test("チェック：平均ケイデンスが最大より大きいと要確認", () => {
   assert.deepEqual(flagged({...EXPECTED, cadence: 185}).filter(f=>f!=="steps" && f!=="strideCm"), ["cadence","maxCadence"]);
 });
-test("チェック：ストライド×ケイデンスが速さと合わないと要確認", () => {
-  assert.deepEqual(flagged({...EXPECTED, strideCm: 59}), ["cadence","strideCm"]);
+test("チェック：ストライド×ケイデンスが速さと大きく合わないと要確認", () => {
+  assert.deepEqual(flagged({...EXPECTED, strideCm: 49}), ["cadence","strideCm"]);  // 速さの約5割
+  assert.deepEqual(flagged({...EXPECTED, strideCm: 195}), ["cadence","strideCm"]); // 速さの約2倍（桁の読み違いなど）
+});
+test("チェック：Mi Fitness のストライドは速さの7割台になるので、その範囲では要確認にしない", () => {
+  // 架空の例：5.00km・25分（3.33m/秒）、ケイデンス175、ストライド85cm → 2.48m/秒（約74%）
+  assert.deepEqual(flagged({distanceKm: 5, durationSec: 1500, paceSec: 300, cadence: 175, strideCm: 85}), []);
 });
 test("チェック：歩数がケイデンス×時間と合わないと要確認", () => {
   assert.deepEqual(flagged({...EXPECTED, steps: 3320}), ["cadence","steps"]);
