@@ -275,12 +275,17 @@ function renderLog(){
   // 並べ替えは表示だけ。日付順のときだけ月の見出しを付ける
   const mode = UI.logSort || "new";
   const shown = RunViz.sortEntries(list, mode), byDate = mode==="new" || mode==="old";
-  let lastMonth = "";
-  shown.forEach(([id,r])=>{
-    const mo = r.date.slice(0,7);
-    if(byDate && mo!==lastMonth){ out += `<div class="sec-h" style="margin-top:6px"><h2>${mo.slice(0,4)!==logicalToday().slice(0,4)?`${mo.slice(0,4)}年`:""}${+mo.slice(5)}月</h2></div>`; lastMonth = mo; }
-    out += `<div class="small muted">${byDate?mdw(r.date):`${r.date.slice(0,4)}/${mdw(r.date)}`}</div>` + runCard(id,r);
-  });
+  if(byDate){
+    // 月ごとにまとめ、見出しを押すとしまえる（しまった月はこの端末に覚える）
+    const months = [];
+    shown.forEach(e=>{ const mo = e[1].date.slice(0,7); const g = months[months.length-1]; if(g && g.mo===mo) g.list.push(e); else months.push({mo, list:[e]}); });
+    for(const {mo, list:ms} of months){
+      const fk = "m:"+mo, folded = !!UI.folded[fk];
+      const km = ms.reduce((a,[,r])=>a+(r.distanceKm||0),0);
+      out += `<button class="foldbtn sec-h monthhead" data-fold="${fk}" aria-expanded="${!folded}"><span class="chev">${folded?"▸":"▾"}</span><h2>${mo.slice(0,4)!==logicalToday().slice(0,4)?`${mo.slice(0,4)}年`:""}${+mo.slice(5)}月</h2><span class="sub num" style="margin-left:auto">${ms.length}回・${r1(km)}km</span></button>`;
+      if(!folded) ms.forEach(([id,r])=>{ out += `<div class="small muted">${mdw(r.date)}</div>` + runCard(id,r); });
+    }
+  } else shown.forEach(([id,r])=>{ out += `<div class="small muted">${r.date.slice(0,4)}/${mdw(r.date)}</div>` + runCard(id,r); });
   const ctl = list.length ? `<div class="row between" style="gap:8px">
       <select id="logSort" aria-label="並べ替え">${RunViz.SORTS.map(([k,l])=>`<option value="${k}"${k===mode?" selected":""}>${l}</option>`).join("")}</select>
       ${list.length>=2?`<button class="btn ghost" data-cmp-toggle="1" style="flex:none">${S.cmp?"比べるのをやめる":"記録を比べる"}</button>`:""}</div>
