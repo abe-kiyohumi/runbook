@@ -29,6 +29,7 @@ img{max-width:100%}
   --sat:#2f6fd6; --sun:#d6453d; --warn:#c77a12; --warn-soft:#fdf1dd; --bad:#c9413a; --bad-soft:#fbe4e2;
   --c-easy:#2e9f68; --c-recovery:#4a9bd8; --c-long:#e88a2c; --c-threshold:#d9534a; --c-interval:#8a5cd6; --c-race:#d6559a; --c-rest:#97a39e; --c-run:#1c2925;
   --chip-ink:#ffffff;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; /* グラフの系列の色（色覚の違いでも見分けやすい3色。印の形も変える） */
   --f-display:"Zen Maru Gothic","Hiragino Maru Gothic ProN","Noto Sans JP",system-ui,sans-serif;
   --f-body:"Noto Sans JP","Hiragino Sans","Yu Gothic",system-ui,sans-serif;
   --r:12px;
@@ -38,13 +39,13 @@ img{max-width:100%}
   --accent:#36c493; --accent-ink:#06261b; --accent-soft:#173a2e;
   --sat:#6d9ff0; --sun:#ef7a72; --warn:#e9a440; --warn-soft:#3a2c12; --bad:#ef7a72; --bad-soft:#3b1d1b;
   --c-easy:#2f9a66; --c-recovery:#3f86bd; --c-long:#c9761f; --c-threshold:#c04a42; --c-interval:#7552ba; --c-race:#bb4a87; --c-rest:#5d6a65; --c-run:#d9e4df;
-  --chip-ink:#ffffff; color-scheme:dark;}}
+  --chip-ink:#ffffff; --s1:#338ced; --s2:#e76624; --s3:#00a888; color-scheme:dark;}}
 :root[data-theme="dark"]{
   --bg:#0f1513; --surface:#171f1c; --surface-2:#1f2925; --ink:#e4ece8; --muted:#94a49d; --line:#29342f;
   --accent:#36c493; --accent-ink:#06261b; --accent-soft:#173a2e;
   --sat:#6d9ff0; --sun:#ef7a72; --warn:#e9a440; --warn-soft:#3a2c12; --bad:#ef7a72; --bad-soft:#3b1d1b;
   --c-easy:#2f9a66; --c-recovery:#3f86bd; --c-long:#c9761f; --c-threshold:#c04a42; --c-interval:#7552ba; --c-race:#bb4a87; --c-rest:#5d6a65; --c-run:#d9e4df;
-  --chip-ink:#ffffff; color-scheme:dark;}
+  --chip-ink:#ffffff; --s1:#338ced; --s2:#e76624; --s3:#00a888; color-scheme:dark;}
 html,body{height:100%}
 body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:14px;line-height:1.55;-webkit-tap-highlight-color:transparent}
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:30;background:var(--surface)}
@@ -178,6 +179,32 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
 .ptr{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:35;width:40px;height:40px;margin-left:-20px;border-radius:50%;background:var(--surface);box-shadow:0 2px 10px rgba(0,0,0,.18);display:grid;place-items:center;color:var(--accent);transform:translateY(-70px);opacity:0;pointer-events:none}
 .ptr svg{width:22px;height:22px}
 .ptr.spinning svg{animation:sp .8s linear infinite}
+/* 記録の見える化（六角形・推移・比較） */
+.viz{display:block;width:100%;height:auto;max-width:420px;margin:0 auto;font-family:var(--f-body)}
+.viz-table{width:100%;border-collapse:collapse;font-size:12px}
+.viz-table th,.viz-table td{padding:5px 4px;border-bottom:1px solid var(--line);text-align:left;font-weight:400}
+.viz-table th{color:var(--muted);font-weight:700}
+.viz-table .num{text-align:right}
+.viz-table td:first-child,.viz-table th:first-child{text-align:left}
+.viz-table tr.cur td{font-weight:700}
+.viz-table small{font-size:10px}
+.viz-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--ink)}
+.viz-legend span{display:inline-flex;align-items:center;gap:4px}
+.viz-bars{display:flex;flex-direction:column;gap:4px}
+.viz-bar{display:grid;grid-template-columns:82px minmax(0,1fr) 78px;align-items:center;gap:8px;font-size:12px}
+.viz-bar .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.viz-bar .tr{height:10px;background:var(--surface-2);border-radius:4px;overflow:hidden}
+.viz-bar .tr i{display:block;height:100%;border-radius:0 4px 4px 0}
+.viz-bar .v{text-align:right}
+.btn.sm{padding:6px 10px;font-size:12px}
+.btn.primary[aria-pressed]{box-shadow:none}
+.btn:disabled{opacity:.45}
+.seg{gap:6px}
+.runitem .pick{width:22px;height:22px;flex:none;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700;color:var(--accent-ink)}
+.runitem.picked{box-shadow:inset 0 0 0 2px var(--accent)}
+.runitem.picked .pick{background:var(--accent);border-color:var(--accent)}
+.cmpbar{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border-radius:var(--r);padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.14)}
+details summary{cursor:pointer;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -212,6 +239,7 @@ ul.clean{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:4px}
 <script src="health.js"></script>
 <script src="ocr.js"></script>
 <script src="sync.js"></script>
+<script src="viz.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
