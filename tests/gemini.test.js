@@ -103,3 +103,31 @@ test("送る：どのモデルも使えなければ、その旨を知らせる",
   await assert.rejects(G.ask([{role: "user", text: "テスト"}]), /使えるモデルが見つかりませんでした（3個試しました）/);
   G.clear();
 });
+
+const quota0 = {error: {code: 429, message: "You exceeded your current quota. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-9-pro", status: "RESOURCE_EXHAUSTED"}};
+const quotaWait = {error: {code: 429, message: "You exceeded your current quota. limit: 10, model: gemini-9-flash. Please retry in 37.2s.", details: [{"@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "37s"}]}};
+test("上限：無料の枠で使えないモデル（上限0）と、待てば使える上限を見分ける", () => {
+  assert.equal(G.noFreeQuota(quota0), true);
+  assert.equal(G.noFreeQuota(quotaWait), false);
+  assert.match(G.errorMessage(429, quota0), /無料の枠では使えません/);
+  assert.match(G.errorMessage(429, quotaWait), /37秒ほど待って/);
+  assert.equal(G.retrySeconds({error: {message: "Please retry in 5.5s."}}), 6);
+});
+test("送る：無料の枠で使えないモデル（429・上限0）なら、無料で使えるモデルに切り替える", async () => {
+  G.clear(); G.configure(FAKE, "gemini-9-pro");
+  fakeFetch(url => {
+    if(/\/models\?/.test(url)) return [200, LIST];
+    if(/gemini-9-flash:/.test(url)) return [200, okBody("つながりました")];
+    if(/gemini-9-pro:/.test(url)) return [429, quota0];
+    return [404, {error: {message: "not found"}}];
+  });
+  const r = await G.ask([{role: "user", text: "テスト"}]);
+  assert.equal(r.switchedTo, "gemini-9-flash");
+  G.clear();
+});
+test("送る：待てば使える上限（429）は切り替えず、待つ秒数を知らせる", async () => {
+  G.clear(); G.configure(FAKE, "gemini-9-flash");
+  fakeFetch(() => [429, quotaWait]);
+  await assert.rejects(G.ask([{role: "user", text: "テスト"}]), e => /37秒/.test(e.message) && /limit: 10/.test(e.detail));
+  G.clear();
+});

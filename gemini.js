@@ -55,9 +55,24 @@ function errorMessage(status, body){
   if(status === 400) return "Gemini が受け付けない内容でした。相談の期間を短くして試してください。";
   if(status === 401 || status === 403) return "この API キーでは使えませんでした。キーが有効か、Google AI Studio で確かめてください。";
   if(status === 404) return "選んだモデルが見つかりませんでした。設定で「使えるモデルを読み込む」を押して選び直してください。";
-  if(status === 429) return "使える回数・量の上限に達しました（無料の枠には1分・1日あたりの上限があります）。しばらく待ってから試してください。";
+  if(status === 429 && noFreeQuota(body)) return "このモデルは無料の枠では使えません（上限が 0）。設定で「使えるモデルを読み込む」を押し、名前に flash が入ったモデルを選んでください。";
+  if(status === 429){ const w = retrySeconds(body); return `使える回数・量の上限に達しました（無料の枠には1分・1日あたりの上限があります）。${w ? `${w}秒ほど待ってから` : "しばらく待ってから"}試してください。`; }
   if(status >= 500) return "Gemini 側が混み合っているか、一時的に使えません。少し待ってからもう一度試してください。";
   return `うまくいきませんでした（${status}）。少し待ってからもう一度試してください。`;
+}
+/* 429 のうち「無料の枠ではこのモデルの上限が 0」（＝無料では使えないモデル）かどうか */
+function noFreeQuota(body){
+  const msg = String((body && body.error && body.error.message) || "");
+  return /limit:\s*0\b/i.test(msg);
+}
+/* 429 のときに Google が示す「あと何秒待てばよいか」 */
+function retrySeconds(body){
+  const ds = (body && body.error && body.error.details) || [];
+  const r = ds.find(d=>/RetryInfo/.test(d["@type"]||""));
+  const m = r && String(r.retryDelay||"").match(/([\d.]+)s/);
+  if(m) return Math.ceil(+m[1]);
+  const m2 = String((body && body.error && body.error.message) || "").match(/retry in ([\d.]+)s/i);
+  return m2 ? Math.ceil(+m2[1]) : null;
 }
 /* モデルの一覧から、文章を作れるものを、速くて無料枠で使いやすい順（flash を先）に並べる */
 function pickModels(list){
@@ -75,7 +90,7 @@ async function call(path, opts){
   try{ res = await root.fetch(`${BASE}/${path}`, {...opts, headers: {"x-goog-api-key": c.key, ...(opts && opts.body ? {"Content-Type":"application/json"} : {})}}); }
   catch(e){ if(e && e.name === "AbortError") throw e; throw new Error("通信できませんでした。電波のよいところで試してください。"); }
   let body = null; try{ body = await res.json(); }catch(e){}
-  if(!res.ok){ const e = new Error(errorMessage(res.status, body)); e.status = res.status; e.detail = body && body.error && body.error.message || ""; throw e; }
+  if(!res.ok){ const e = new Error(errorMessage(res.status, body)); e.status = res.status; e.detail = body && body.error && body.error.message || ""; e.noFree = res.status === 429 && noFreeQuota(body); throw e; }
   return body;
 }
 const generate = (model, history, signal) => call(`models/${encodeURIComponent(model)}:generateContent`, {method:"POST", body: JSON.stringify(buildRequest(history)), signal});
@@ -87,15 +102,16 @@ async function ask(history, signal){
   let j, switchedTo = null;
   try{ j = await generate(cur, history, signal); }
   catch(e){
-    if(e.status !== 404) throw e;
+    // 見つからない（404）か、無料の枠では使えない（429・上限0）ときは、ほかのモデルを試す
+    if(e.status !== 404 && !e.noFree) throw e;
     let list = [];
     try{ list = (await listModels()).filter(m=>m !== cur); }catch(e2){ throw e; }
     let last = e;
     for(const m of list.slice(0, 6)){
       try{ j = await generate(m, history, signal); switchedTo = m; break; }
-      catch(e3){ last = e3; if(e3.status !== 404 && e3.status !== 400 && e3.status !== 403) throw e3; }
+      catch(e3){ last = e3; if(e3.status !== 404 && e3.status !== 400 && e3.status !== 403 && !e3.noFree) throw e3; }
     }
-    if(!switchedTo){ const err = new Error(list.length ? `このキーで使えるモデルが見つかりませんでした（${list.length}個試しました）。Google AI Studio でキーが有効か確かめてください。` : last.message); err.status = last.status; throw err; }
+    if(!switchedTo){ const err = new Error(list.length ? `このキーで使えるモデルが見つかりませんでした（${Math.min(list.length,6)}個試しました）。Google AI Studio でキーが有効か確かめてください。` : last.message); err.status = last.status; err.detail = last.detail; throw err; }
     configure(null, switchedTo);
   }
   const r = parseResponse(j);
@@ -122,7 +138,7 @@ function answerHtml(text){
   return out.join("");
 }
 
-const api = {STORE, DEFAULT_MODEL, status, configure, cleanKey, clear, buildRequest, parseResponse, errorMessage, pickModels, ask, listModels, answerHtml};
+const api = {noFreeQuota, retrySeconds, STORE, DEFAULT_MODEL, status, configure, cleanKey, clear, buildRequest, parseResponse, errorMessage, pickModels, ask, listModels, answerHtml};
 if(typeof module !== "undefined" && module.exports) module.exports = api;
 else root.RunGemini = api;
 })(typeof window !== "undefined" ? window : globalThis);
