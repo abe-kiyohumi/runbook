@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.17";
+const APP_VERSION = "2.18";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -85,6 +85,9 @@ const UI = (()=>{ try{ return JSON.parse(localStorage.getItem(UI_KEY)) || {}; }c
 if(!UI.folded) UI.folded = {};
 const saveUI = () => { try{ localStorage.setItem(UI_KEY, JSON.stringify(UI)); }catch(e){} };
 { const t = fromKey(logicalToday()); S.view = {y:t.getUTCFullYear(), m:t.getUTCMonth()}; }
+/* 見るページ：run（ランニング）か body（体）。それぞれにカレンダー・週のまとめ・記録がある。この端末に覚える */
+S.page = UI.page==="body" ? "body" : "run";
+const isBody = () => S.page==="body";
 
 const runsOn = k => Object.entries(DB.runs).filter(([,r])=>r.date===k).sort((a,b)=>String(a[1].startAt).localeCompare(String(b[1].startAt)));
 function weekStats(mon){
@@ -152,12 +155,16 @@ function render(){
   $("prev").hidden = $("next").hidden = $("todayBtn").hidden = $("verLabel").hidden = S.tab!=="cal";
   $("verLabel").textContent = `v${APP_VERSION}`;
   $("fab").hidden = !!S.cmp || S.tab==="set"; // 比べる記録を選んでいる間と設定タブでは隠す
+  $("fab").setAttribute("aria-label", isBody() ? "体の記録を入れる" : "ランを記録");
+  $("pageSw").hidden = S.tab==="set"; // 設定は2つのページで共通
+  document.querySelectorAll("#pageSw [data-page]").forEach(b=>b.setAttribute("aria-selected", b.dataset.page===S.page));
+  document.body.classList.toggle("page-body", isBody());
   if(S.cmp) $("toTop").hidden = true;
   const main = $("main");
-  if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = renderCal(); }
-  else if(S.tab==="weeks"){ $("monthLabel").textContent = "週のまとめ"; main.innerHTML = renderWeeks(); }
+  if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = isBody() ? renderBodyCal() : renderCal(); }
+  else if(S.tab==="weeks"){ $("monthLabel").textContent = isBody() ? "体の週のまとめ" : "週のまとめ"; main.innerHTML = isBody() ? renderBodyWeeks() : renderWeeks(); }
   else if(S.tab==="set"){ $("monthLabel").textContent = "設定"; main.innerHTML = renderSettings(); }
-  else { $("monthLabel").textContent = "記録"; main.innerHTML = renderLog(); }
+  else { $("monthLabel").textContent = isBody() ? "体の記録" : "ランの記録"; main.innerHTML = isBody() ? renderBodyLog() : renderLog(); }
   updateSyncBar();
 }
 const storeNote = () => storageOK ? "" : `<div class="note bad" style="margin-top:12px">この端末に保存できませんでした。プライベートブラウズを切るか、空き容量を確認してください。</div>`;
@@ -212,19 +219,14 @@ function renderDay(k){
   return `<div class="section">
     <div class="sec-h"><h2>${mdw(k)}</h2><span class="sub num">この週 ${r1(st.km)} / ${r1(st.planKm)} km</span></div>
     <div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
-    ${planHtml}${runHtml}${bodyLine(k)}</div>`;
+    ${planHtml}${runHtml}</div>`;
 }
 function bodyBits(b){
   if(!b) return [];
   return [...RunBody.bits(b), b.restingHr!=null?`安静時心拍 ${b.restingHr}`:"", b.sleepMin?`睡眠 ${fmtSleep(b.sleepMin)}`:""].filter(Boolean);
 }
 const fmtSleep = m => `${Math.floor(m/60)}時間${pad(Math.round(m%60))}分`;
-// カレンダーの日の欄：体の記録を押すと入力・修正できる。記録がない日は小さな入口だけ
-function bodyLine(k){
-  const bits = bodyBits(DB.body[k]);
-  return bits.length ? `<button class="bodyline small muted num" data-body-day="${k}">${bits.join(" ・ ")}</button>`
-    : `<button class="bodyline small muted" data-body-day="${k}">＋体重・体組成を入れる</button>`;
-}
+
 function bodyWeek(mon){
   const days = [...Array(7)].map((_,i)=>DB.body[addDays(mon,i)]).filter(Boolean);
   const avg = f => { const v = days.map(d=>d[f]).filter(x=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; };
@@ -257,7 +259,25 @@ function renderLog(){
     <div class="stat"><b class="num">${list.length}</b><span>回</span></div>
     <div class="stat"><b class="num">${r1(km28)}</b><span>直近4週 km</span></div>
     <div class="stat"><b class="num">${r1(total)}</b><span>累計 km</span></div></div></div>`;
-  return storeNote()+head+(list.length>=2?trendsHtml(list):"")+bodyHtml()+insightsHtml()+logListHtml(list);
+  return storeNote()+head+periodCard("run", "ランの記録")+(list.length>=2?trendsHtml(list):"")+insightsHtml()+logListHtml(list);
+}
+/* Gemini に直接聞く設定（本人の API キー。キーはこの端末だけに保存し、同期・バックアップには入れない） */
+function geminiCard(){
+  const g = RunGemini.status();
+  const models = S.gemModels || [g.model];
+  return `<div class="section" id="gemSection"><div class="card"><b>AIに直接聞く（Gemini）</b>
+    <div class="small muted">自分の Gemini の API キーを入れると、「AIに相談する」の画面で、アプリを移らずにこのサイトの中で Gemini の回答を読めます。続けて質問することもできます。</div>
+    ${g.configured?`<div class="small">API キー：設定済み（末尾 ${esc(g.keyTail)}）・モデル：<b>${esc(g.model)}</b></div>`:`<div class="small muted">今は未設定です。未設定のあいだは、これまでどおり ChatGPT／Gemini のアプリを開いて相談します。</div>`}
+    <div class="field"><label for="gemKey">API キー${g.configured?"（入れ直すときだけ）":""}</label><input id="gemKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…"></div>
+    <div class="field"><label for="gemModel">モデル</label><select id="gemModel">${(models.includes(g.model)?models:[g.model,...models]).map(m=>`<option${m===g.model?" selected":""}>${esc(m)}</option>`).join("")}</select></div>
+    <details class="small"><summary>API キーの作り方と注意</summary><ol class="clean-ol">
+      <li>Google AI Studio（aistudio.google.com）に Google アカウントでログインする</li>
+      <li>「Get API key」→「API キーを作成」で作ったキーをコピーして、ここに貼る</li></ol>
+      <div>キーはこの端末の中だけに保存し、同期・バックアップ・相談文には入りません。チャット・Issue・メモなど、ほかの場所には貼らないでください。端末ごとに入れてください。</div>
+      <div>無料の枠では、送った内容（プロフィール・記録）が Google のサービス改善に使われることがあります。また、1分・1日あたりに使える回数に上限があります。</div></details>
+    <div class="btns"><button class="btn primary" id="gemSave">保存</button>${g.configured?`<button class="btn ghost" id="gemTest">試しに聞く</button><button class="btn ghost" id="gemModels">使えるモデルを読み込む</button>`:""}</div>
+    <div id="gemMsg"></div>
+    ${g.configured?`<button class="btn ghost" id="gemOff">この端末から API キーを消す</button>`:""}</div></div>`;
 }
 /* 設定タブ：記録そのもの以外（同期・相談用プロフィール・ヘルスケアの取り込み・バックアップ・データの引っ越し） */
 function renderSettings(){
@@ -276,7 +296,7 @@ function renderSettings(){
     <label class="btn ghost" for="biShot" style="text-align:center">「データの比較」画面のスクショから読み取る<input type="file" id="biShot" accept="image/*" multiple hidden></label>
     <div class="small muted">INSMART Health の「データの比較」画面（2回分の測定が左右に並ぶ一覧）のスクショを選ぶと、全項目を読み取ります。何枚でも選べます。読み取ったあと、測定ごとに記録するかどうかを選べます。</div>
     <label class="btn ghost" for="biFile" style="text-align:center">書き出しファイルを選んで取り込む<input type="file" id="biFile" accept=".csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label></div></div>`;
-  const backup = (window.RunSync ? syncCard() : "") + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
+  const backup = (window.RunSync ? syncCard() : "") + (window.RunGemini ? geminiCard() : "") + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
     <div class="small muted">${window.RunSync && RunSync.status().configured ? "データはこの端末と GitHub（非公開）に保存されています。" : "データはこのスマホの中だけに保存されています。"}機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
     <div class="btns"><button class="btn ghost" id="exportBtn">データを書き出す</button><label class="btn ghost" for="importFile" style="text-align:center">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div></div></div>
     <div class="section"><div class="card"><b>データの引っ越し（Safari ⇄ ホーム画面のアプリ）</b>
@@ -312,36 +332,54 @@ function logListHtml(list){
   return `<div class="section">${ctl}${out}${bar}</div>`;
 }
 
+/* 記録タブの期間：1か月・3か月・1年・全期間・期間を指定。グラフ・数値の表・AIへの相談に同じ期間を使う。
+   pref：run（ランの記録）か body（体の記録）。選んだ期間はこの端末に覚える */
+const PERIODS = [["30","1か月"],["90","3か月"],["365","1年"],["0","全期間"],["custom","期間を指定"]];
+const firstDateOf = pref => (pref==="body" ? Object.keys(DB.body).filter(k=>RunBody.bits(DB.body[k]).length) : Object.values(DB.runs).map(r=>r.date)).sort()[0];
+function periodOf(pref){
+  const today = logicalToday(), mode = String(UI[pref+"Period"] ?? "90");
+  if(mode==="custom"){
+    let from = UI[pref+"From"] || addDays(today, -27), to = UI[pref+"To"] || today;
+    if(from > to) [from, to] = [to, from];
+    return {mode, from, to, label:`${from.replace(/-/g,"/")}〜${to.replace(/-/g,"/")}`};
+  }
+  const d = +mode || 0;
+  return {mode: String(d), from: d ? addDays(today, -(d-1)) : (firstDateOf(pref) || today), to: today, label: (PERIODS.find(p=>p[0]===String(d))||PERIODS[1])[1]};
+}
+function periodCard(pref, what){
+  const p = periodOf(pref);
+  const chips = PERIODS.map(([k,l])=>`<button class="btn ${k===p.mode?"primary":"ghost"} sm" data-period="${pref}:${k}" aria-pressed="${k===p.mode}">${l}</button>`).join("");
+  return `<div class="section"><div class="card"><div class="flabel">見る期間</div><div class="btns seg flexwrap">${chips}</div>
+    ${p.mode==="custom"?`<div class="grid2"><div class="field"><label for="${pref}From">開始日</label><input type="date" id="${pref}From" data-pfrom="${pref}" value="${p.from}"></div><div class="field"><label for="${pref}To">終了日</label><input type="date" id="${pref}To" data-pto="${pref}" value="${p.to}"></div></div>`:""}
+    <div class="small muted num">${esc(p.from.replace(/-/g,"/"))} 〜 ${esc(p.to.replace(/-/g,"/"))}。下のグラフ・表・AIへの相談は、この期間の${esc(what)}を使います。</div>
+    <button class="btn primary" data-consult-period="${pref}">この期間をAIに相談する</button></div></div>`;
+}
 /* 推移グラフ（距離・平均ペース・平均心拍）。1つのグラフに1つの量だけ（目盛りを2つ持つグラフにしない） */
-const TREND_PERIODS = [[30,"1か月"],[90,"3か月"],[0,"全期間"]];
 function trendsHtml(list){
-  const days = UI.trendDays ?? 90;
-  const es = RunViz.inPeriod(list, days, logicalToday());
+  const p = periodOf("run");
+  const es = list.filter(([,r])=>r.date>=p.from && r.date<=p.to);
   const pts = (k, lab) => es.map(([,r])=>({date:r.date, y:r[k], label:lab(r)}));
   const lab = r => `${r1(r.distanceKm||0)}km`;
-  const chips = TREND_PERIODS.map(([d,l])=>`<button class="btn ${d===days?"primary":"ghost"} sm" data-trend="${d}" aria-pressed="${d===days}">${l}</button>`).join("");
   const rows = RunViz.sortEntries(es, "old").map(([,r])=>`<tr><td class="num">${md(r.date)}</td><td class="num">${r.distanceKm!=null?r1(r.distanceKm):"—"}</td><td class="num">${fmtPace(r.paceSec)}</td><td class="num">${r.avgHr??"—"}</td></tr>`).join("");
   return `<div class="section"><div class="sec-h"><h2>推移</h2><span class="sub">${es.length}回分</span></div>
-    <div class="card"><div class="btns seg">${chips}</div>
+    <div class="card">
     <div class="flabel">距離（km）</div>${RunViz.trendSvg(pts("distanceKm", r=>""), {title:"距離の推移", fmt:v=>`${r1(v)}`, unit:"km"})}
     <div class="flabel">平均ペース（/km・上ほど速い）</div>${RunViz.trendSvg(pts("paceSec", lab), {title:"平均ペースの推移", fmt:fmtPace, invert:true, unit:"/km"})}
     <div class="flabel">平均心拍数（bpm）</div>${RunViz.trendSvg(pts("avgHr", lab), {title:"平均心拍数の推移", fmt:v=>`${Math.round(v)}`, unit:"bpm"})}
     <div class="small muted">点を押すと、その日の値が出ます。心拍は気温や体調でも上下します。</div>
-    <button class="btn ghost" data-consult-log="${days}">この推移をAIに相談する</button>
     ${es.length?`<details><summary class="small">数値で見る</summary><table class="viz-table"><tr><th>日付</th><th class="num">km</th><th class="num">ペース</th><th class="num">平均心拍</th></tr>${rows}</table></details>`:""}</div></div>`;
 }
-/* 体の記録（記録タブ）：項目を選んで推移を見る。1日ごとの値は水分や食事で上下するので、7日間の平均の線と、4週前との差（傾向）を出す */
-const BODY_PERIODS = [[30,"1か月"],[90,"3か月"],[365,"1年"],[0,"全期間"]];
+/* 体の記録の推移（体のページの記録タブ）：項目を選んで推移を見る。1日ごとの値は水分や食事で上下するので、7日間の平均の線と、4週前との差（傾向）を出す */
 function bodyHtml(){
   const fs = RunBody.fieldsWithData(DB.body);
   const btns = `<div class="btns"><button class="btn ghost" data-body-day="${logicalToday()}">今日の体の記録を入れる</button><button class="btn ghost" data-goto-bodyimport="1">体重計アプリから取り込む</button></div>`;
-  if(!fs.length) return `<div class="section"><div class="sec-h"><h2>体の記録</h2></div><div class="card"><div class="small muted">体重・体脂肪率・筋肉量などを記録すると、ここで推移を見られます。体重計アプリ（INSMART Health など）の書き出しファイルや、ヘルスケアの書き出しから取り込めます。手で入れることもできます。</div>${btns}</div></div>`;
-  const field = fs.find(f=>f.key===UI.bodyField) || fs[0], days = UI.bodyDays ?? 90, today = logicalToday();
-  const from = days ? addDays(today, -(days-1)) : null;
+  if(!fs.length) return `<div class="section"><div class="sec-h"><h2>推移</h2></div><div class="card"><div class="small muted">体重・体脂肪率・筋肉量などを記録すると、ここで推移を見られます。体重計アプリ（INSMART Health など）の書き出しファイルや、ヘルスケアの書き出しから取り込めます。手で入れることもできます。</div>${btns}</div></div>`;
+  const field = fs.find(f=>f.key===UI.bodyField) || fs[0], today = logicalToday();
+  const per = periodOf("body"), inP = p => p.date>=per.from && p.date<=per.to;
   const all = RunBody.series(DB.body, field.key);
-  const pts = all.filter(p=>!from || p.date>=from);
+  const pts = all.filter(inP);
   // 7日間の平均は、期間の始まりより前の記録も使って計算してから期間で切る
-  const avg = RunBody.rolling(all, 7).filter(p=>!from || p.date>=from);
+  const avg = RunBody.rolling(all, 7).filter(inP);
   const fmt = v => RunBody.fmtVal(field.key, v);
   const tr = RunBody.trend(DB.body, field.key, today, 4);
   const sign = v => (v>0?"+":v<0?"−":"±") + RunBody.fmtVal(field.key, Math.abs(v));
@@ -350,16 +388,148 @@ function bodyHtml(){
   const latest = latestK ? DB.body[latestK] : null;
   const rows = latest ? RunBody.FIELDS.filter(f=>latest[f.key]!=null).map(f=>`<tr><td>${esc(f.label)}</td><td class="num">${esc(RunBody.fmtVal(f.key, latest[f.key]))}</td></tr>`).join("") : "";
   const fchips = `<select id="bodyField" aria-label="見る項目">${fs.map(f=>`<option value="${f.key}"${f.key===field.key?" selected":""}>${esc(f.label)}</option>`).join("")}</select>`;
-  const pchips = BODY_PERIODS.map(([d,l])=>`<button class="btn ${d===days?"primary":"ghost"} sm" data-body-period="${d}" aria-pressed="${d===days}">${l}</button>`).join("");
-  return `<div class="section"><div class="sec-h"><h2>体の記録</h2><span class="sub">${pts.length}日分</span></div>
-    <div class="card">${fchips}<div class="btns seg">${pchips}</div>
+  const rowsP = pts.slice().reverse().map(p=>`<tr><td class="num">${md(p.date)}</td><td class="num">${esc(fmt(p.y))}</td></tr>`).join("");
+  return `<div class="section"><div class="sec-h"><h2>推移</h2><span class="sub">${pts.length}日分</span></div>
+    <div class="card">${fchips}
     <div class="flabel">${esc(field.label)}${field.unit?`（${esc(field.unit)}）`:""}</div>
     ${RunViz.trendSvg(pts, {title:`${field.label}の推移`, fmt:v=>RunBody.fmtVal(field.key, v).replace(field.unit,""), unit:field.unit, avg, avgLabel:"7日間の平均"})}
     ${pts.length>=2?`<div class="viz-legend"><span><svg width="22" height="12" aria-hidden="true"><circle cx="11" cy="6" r="3.5" fill="var(--s1)" fill-opacity=".45"/></svg>測った日の値</span><span><svg width="22" height="12" aria-hidden="true"><line x1="1" y1="6" x2="21" y2="6" stroke="var(--s2)" stroke-width="2.5"/></svg>7日間の平均</span></div>`:""}
     <div class="small">${trTxt}</div>
     <div class="small muted">体重や体組成は、水分や食事で1日のうちにも上下します。1回の値ではなく、数週間の傾向で見てください。体脂肪率などは体重計の推定値です。</div>
+    ${pts.length?`<details><summary class="small">数値で見る</summary><table class="viz-table"><tr><th>日付</th><th class="num">${esc(field.label)}</th></tr>${rowsP}</table></details>`:""}
     ${latest?`<details><summary class="small">いちばん新しい記録（${esc(mdw(latestK))}）</summary><table class="viz-table">${rows}</table><button class="btn ghost sm" data-body-day="${latestK}">この日の記録を直す</button></details>`:""}
     ${btns}</div></div>`;
+}
+/* ---------- 体のページ ---------- */
+const hasBody = k => !!DB.body[k] && RunBody.bits(DB.body[k]).length > 0;
+// カレンダー：測った日に体重（なければ体脂肪率）を出す
+function renderBodyCal(){
+  const {y,m} = S.view;
+  const first = key(new Date(Date.UTC(y,m,1))), last = key(new Date(Date.UTC(y,m+1,0)));
+  let k = mondayOf(first); const end = addDays(mondayOf(last),6), today = logicalToday();
+  let cells = "";
+  while(k <= end){
+    const d = fromKey(k), wd = dow(k), b = DB.body[k];
+    const cls = ["cell", d.getUTCMonth()!==m?"out":"", wd===5?"sat":"", wd===6?"sun":"", HOLIDAYS.has(k)?"hol":"", k===today?"today":"", k===S.sel?"sel":""].join(" ");
+    let chips = "";
+    if(b && b.weight!=null) chips += `<span class="chip bodyc num">${r1(b.weight)}kg</span>`;
+    else if(b && b.bodyFat!=null) chips += `<span class="chip bodyc num">${r1(b.bodyFat)}%</span>`;
+    else if(hasBody(k)) chips += `<span class="chip bodyc">記録</span>`;
+    if(runsOn(k).length) chips += `<span class="chip runmini" aria-label="ランあり">走</span>`;
+    cells += `<button class="cell ${cls}" data-day="${k}" aria-label="${mdw(k)}"><span class="d num">${d.getUTCDate()}</span>${chips}</button>`;
+    k = addDays(k,1);
+  }
+  const legend = `<div class="legend"><span><i style="box-shadow:inset 0 0 0 1.5px var(--s2)"></i>体重（測った日）</span><span><i style="background:var(--surface-2)"></i>走った日</span></div>`;
+  return `${storeNote()}<div class="cal">${cells}</div>${legend}${renderBodyDay(S.sel)}`;
+}
+function renderBodyDay(k){
+  const b = DB.body[k] || {};
+  const wk = bodyWeekStats(mondayOf(k));
+  const rows = [...RunBody.FIELDS.filter(f=>b[f.key]!=null).map(f=>[f.label, RunBody.fmtVal(f.key, b[f.key])]),
+    ...RunBody.TEXT_FIELDS.filter(f=>b[f.key]).map(f=>[f.label, b[f.key]]),
+    ...(b.restingHr!=null?[["安静時心拍", `${b.restingHr}`]]:[]), ...(b.sleepMin?[["睡眠", fmtSleep(b.sleepMin)]]:[])];
+  const main = hasBody(k)
+    ? `<button class="card" style="border:0;text-align:left;width:100%" data-body-day="${k}">
+        <div class="row between"><b>体の記録</b><span class="small muted">${b.weighedAt?`${esc(b.weighedAt)} の測定・`:""}押して直す</span></div>
+        <table class="viz-table">${rows.map(([a,v])=>`<tr><td>${esc(a)}</td><td class="num">${esc(v)}</td></tr>`).join("")}</table></button>`
+    : `<button class="empty" data-body-day="${k}">この日の体の記録はありません。タップして入れる</button>${rows.length?`<div class="small muted num">${rows.map(([a,v])=>`${esc(a)} ${esc(v)}`).join(" ・ ")}</div>`:""}`;
+  const runs = runsOn(k);
+  const runTxt = runs.length ? `<div class="small muted num">この日のラン：${runs.map(([,r])=>`${r.distanceKm!=null?r1(r.distanceKm)+"km":"—"}`).join("・")}</div>` : "";
+  return `<div class="section"><div class="sec-h"><h2>${mdw(k)}</h2><span class="sub num">${wk.weight?`この週の体重 平均${r1(wk.weight.avg)}kg`:"この週の体重の記録なし"}</span></div>${main}${runTxt}</div>`;
+}
+/* 1週間（月〜日）の体の記録の集計。項目ごとに平均・最小・最大・測定日数 */
+const WEEK_FIELDS = ["weight","bodyFat","muscleKg","fatKg","skMuscleKg","waterPct","bmr"];
+function bodyWeekStats(mon){
+  const days = [...Array(7)].map((_,i)=>addDays(mon,i));
+  const out = {mon, n: days.filter(hasBody).length};
+  for(const f of [...WEEK_FIELDS, "restingHr", "sleepMin"]){
+    const v = days.map(d=>DB.body[d] && DB.body[d][f]).filter(x=>typeof x==="number");
+    out[f] = v.length ? {avg: v.reduce((a,b)=>a+b,0)/v.length, min: Math.min(...v), max: Math.max(...v), n: v.length} : null;
+  }
+  out.km = weekStats(mon).km;
+  return out;
+}
+function renderBodyWeeks(){
+  const cur = mondayOf(logicalToday());
+  const mons = new Set([cur]);
+  Object.keys(DB.body).filter(hasBody).forEach(k=>mons.add(mondayOf(k)));
+  const all = [...mons].filter(k=>k<=cur).sort().reverse();
+  const prev = addDays(cur, -7);
+  const list = S.oldBodyWeeks ? all : all.filter(k=>k>=prev);
+  const older = all.length - all.filter(k=>k>=prev).length;
+  const moreBtn = older ? `<button class="btn ghost" data-old-bweeks="1">${S.oldBodyWeeks ? "過去の週を閉じる" : `過去の週を見る（${older}週）`}</button>` : "";
+  return storeNote()+`<div class="section">${list.map(bodyWeekCard).join("")}${moreBtn}</div>
+    <p class="small muted" style="margin-top:14px">体重や体組成は、水分や食事で日によって上下します。1週の増減で判断せず、数週間の流れで見てください。週は月曜始まり、朝5時より前の測定は前日の記録です。</p>`;
+}
+function bodyWeekCard(mon){
+  const st = bodyWeekStats(mon), pv = bodyWeekStats(addDays(mon,-7));
+  const isCur = mon===mondayOf(logicalToday()), fk = "b:"+mon, folded = !!UI.folded[fk];
+  const title = `<button class="foldbtn" data-fold="${fk}" aria-expanded="${!folded}"><span class="chev">${folded?"▸":"▾"}</span><b class="num">${md(mon)} 〜 ${md(addDays(mon,6))}</b>${isCur?`<span class="pill">今週</span>`:""}</button>`;
+  if(folded) return `<div class="card folded">${title}<div class="small muted num">測定 ${st.n}日${st.weight?` ・ 体重 平均${r1(st.weight.avg)}kg`:""}</div></div>`;
+  const chg = (f) => { if(!st[f] || !pv[f]) return ""; const d = st[f].avg - pv[f].avg; const u = RunBody.BY_KEY[f].unit; return `<small class="muted">前週比 ${d>0?"+":d<0?"−":"±"}${Math.abs(d).toFixed(f==="bmr"?0:1)}${u}</small>`; };
+  const rows = WEEK_FIELDS.filter(f=>st[f]).map(f=>{ const F = RunBody.BY_KEY[f], v = st[f];
+    return `<tr><td>${esc(F.label)}</td><td class="num">${esc(RunBody.fmtVal(f, v.avg))}<br>${chg(f)}</td><td class="num muted">${v.n>1?`${esc(RunBody.fmtVal(f, v.min))}〜${esc(RunBody.fmtVal(f, v.max))}`:"1日だけ"}</td></tr>`; }).join("");
+  const extra = [st.restingHr?`安静時心拍 平均${Math.round(st.restingHr.avg)}`:"", st.sleepMin?`睡眠 平均${fmtSleep(st.sleepMin.avg)}`:"", `走った距離 ${r1(st.km)}km`].filter(Boolean).join(" ・ ");
+  return `<div class="card">${title}
+    <div class="stats"><div class="stat"><b class="num">${st.n}<small style="font-size:11px"> 日</small></b><span>測った日</span></div>
+      <div class="stat"><b class="num">${st.weight?r1(st.weight.avg):"—"}<small style="font-size:11px"> kg</small></b><span>体重 平均</span></div>
+      <div class="stat"><b class="num">${st.bodyFat?r1(st.bodyFat.avg):"—"}<small style="font-size:11px"> %</small></b><span>体脂肪率 平均</span></div></div>
+    ${rows?`<table class="viz-table"><tr><th>項目</th><th class="num">平均</th><th class="num">いちばん低い〜高い</th></tr>${rows}</table>`:`<div class="small muted">この週の体の記録はありません。</div>`}
+    <div class="small muted num">${extra}</div>
+    ${st.n && pv.n ? `<div class="small muted">前週比は参考です。1週の差は水分や食事でも出ます。</div>` : ""}
+    <button class="btn ghost" data-consult-bweek="${mon}">この週をAIに相談する</button></div>`;
+}
+function renderBodyLog(){
+  const days = Object.keys(DB.body).filter(hasBody).sort().reverse();
+  const latest = days[0] ? DB.body[days[0]] : null;
+  const tr = RunBody.trend(DB.body, "weight", logicalToday(), 4);
+  const head = `<div class="section"><div class="stats">
+    <div class="stat"><b class="num">${days.length}</b><span>測った日</span></div>
+    <div class="stat"><b class="num">${latest && latest.weight!=null ? esc(RunBody.fmtVal("weight", latest.weight)) : "—"}</b><span>最新の体重${days[0]?`（${md(days[0])}）`:""}</span></div>
+    <div class="stat"><b class="num">${tr ? `${tr.diff>0?"+":tr.diff<0?"−":"±"}${Math.abs(tr.diff).toFixed(1)}` : "—"}</b><span>4週前より（kg）</span></div></div></div>`;
+  // 一覧：月ごとにまとめ、押すとしまえる
+  let list = "";
+  const months = [];
+  days.forEach(k=>{ const mo = k.slice(0,7); const g = months[months.length-1]; if(g && g.mo===mo) g.list.push(k); else months.push({mo, list:[k]}); });
+  for(const {mo, list:ks} of months){
+    const fk = "bm:"+mo, folded = !!UI.folded[fk];
+    list += `<button class="foldbtn sec-h monthhead" data-fold="${fk}" aria-expanded="${!folded}"><span class="chev">${folded?"▸":"▾"}</span><h2>${mo.slice(0,4)!==logicalToday().slice(0,4)?`${mo.slice(0,4)}年`:""}${+mo.slice(5)}月</h2><span class="sub num" style="margin-left:auto">${ks.length}日</span></button>`;
+    if(!folded) ks.forEach(k=>{ list += `<button class="runitem" data-body-day="${k}"><div class="dt"><b class="num">${DB.body[k].weight!=null?r1(DB.body[k].weight):"—"}</b><span class="small muted">kg</span></div><div class="mid"><div class="num" style="font-weight:700">${mdw(k)}${DB.body[k].weighedAt?` <span class="small muted">${esc(DB.body[k].weighedAt)}</span>`:""}</div><div class="small muted num">${RunBody.bits(DB.body[k]).filter(t=>!t.startsWith("体重 ")).slice(0,4).map(esc).join(" ・ ")}</div></div></button>`; });
+  }
+  if(!days.length) list = `<div class="empty">まだ体の記録がありません。右下の＋から入れるか、設定の「体重計アプリから取り込む」でスクショやファイルから取り込めます。</div>`;
+  return storeNote()+head+periodCard("body", "体の記録")+bodyHtml()+`<div class="section">${list}</div>`;
+}
+/* 体の記録をAIに相談する文章。食事制限・減量を勧めない、数週間の傾向で見る、を守ってもらう */
+const BODY_PURPOSES = [["review","体の変化の振り返り"],["run","ランニングとの関係"],["next","これからの過ごし方の目安"]];
+const BODY_RULES = `・医療的な診断はしない。急な体重の変化や体調の変化が続くときは、受診を勧める
+・食事制限や減量を勧めない。極端な食事制限につながる提案はしない
+・体重・体組成は水分や食事で1日のうちにも上下する。1日や1週の差で判断せず、数週間の傾向で見る
+・体脂肪率・筋肉量などは体重計の推定値（体組成計の測り方や時刻でもずれる）として扱う
+・書かれていない項目や「記録なし」の項目は、無いものとして扱い、推測で埋めない
+・指摘は3つまで。数値の根拠をつける`;
+function buildBodyConsult(o){
+  const from = o.from <= o.to ? o.from : o.to, to = o.from <= o.to ? o.to : o.from;
+  const days = daysBetween(from, to).filter(hasBody);
+  const ask = {review:"この期間の体重・体組成の変化を振り返ってください。", run:"この期間の体重・体組成の変化と、ランニングの量・内容との関係を見てください。", next:"この期間の記録から、これからの過ごし方（練習量・休養・睡眠など）の目安を考えてください。"}[o.purpose] || "";
+  const line = k => { const b = DB.body[k]; return `${md(k)}（${WD[dow(k)]}）${b.weighedAt?` ${b.weighedAt}`:""} ${bodyBits(b).join("／")}`; };
+  let data;
+  if(days.length <= 31) data = days.map(line).join("\n");
+  else {
+    // 長い期間は1週ごとの平均にする
+    const mons = []; for(let m = mondayOf(from); m <= to; m = addDays(m, 7)) mons.push(m);
+    data = mons.map(m=>{ const st = bodyWeekStats(m); const bits = WEEK_FIELDS.filter(f=>st[f]).map(f=>`${RunBody.BY_KEY[f].label} ${RunBody.fmtVal(f, st[f].avg)}`); return `${md(m)}〜${md(addDays(m,6))}：測定${st.n}日${bits.length?"／"+bits.join("／"):""}`; }).join("\n");
+  }
+  const mons = []; for(let m = mondayOf(from); m <= to && mons.length < 60; m = addDays(m, 7)) mons.push(m);
+  const runs = mons.map(m=>{ const s = weekStats(m); return `${md(m)}〜${md(addDays(m,6))}：${r1(s.km)}km／${s.runs.length}回／平均ペース ${fmtPace(s.avgPace)}/km`; }).join("\n");
+  const tr = RunBody.trend(DB.body, "weight", to, 4);
+  const parts = [`あなたは市民ランナーの体調管理を手伝うコーチです。下のデータをもとに答えてください。${ask}`,
+    `【ランナー】\n${getProfile()}`, `【守ってほしいルール】\n${BODY_RULES}`,
+    `【対象】${from}〜${to}（測った日 ${days.length}日）。日付は朝5時区切り。${days.length>31?"日数が多いので、1週ごとの平均にしています。":""}`,
+    `【体の記録（体重計・ヘルスケアから）】\n${data || "記録なし"}`,
+    tr ? `【体重の傾向】直近7日の平均 ${tr.now.toFixed(1)}kg、4週前の7日間の平均 ${tr.before.toFixed(1)}kg（差 ${tr.diff>0?"+":""}${tr.diff.toFixed(1)}kg）` : "",
+    `【同じ期間のランニング（1週ごと）】\n${runs || "記録なし"}`,
+    `【回答の形式】\n${{review:"1. 変化の要点（数週間の傾向として）\n2. 気になる点があれば、その理由\n3. 次に見ておくとよい項目", run:"1. 体の変化とランの量・内容の関係\n2. ほかの理由（季節・睡眠など）で説明できる可能性\n3. 練習で気をつけること", next:"1. 今の状態の要点\n2. これから2〜4週間の過ごし方の目安（練習量・休養・睡眠）\n3. その理由"}[o.purpose]}`].filter(Boolean);
+  return {text: parts.join("\n\n"), planDays: [], count: days.length};
 }
 /* 体の記録の入力・修正（1日分）。入れた項目だけを保存し、空にした項目は消す。安静時心拍・睡眠はそのまま */
 const BODY_MAIN = ["weight","bodyFat","muscleKg"];
@@ -609,7 +779,7 @@ function weekCard(mon){
       <div class="stat"><b class="num">${st.avgHr?Math.round(st.avgHr):"—"}</b><span>平均心拍</span></div>
       <div class="stat"><b class="num">${st.avgRpe?r1(st.avgRpe):"—"}</b><span>体感強度 平均</span></div>
       <div class="stat"><b class="num">${st.maxFatigue??"—"}</b><span>疲労度 最大</span></div>
-    </div>${(()=>{ const b = bodyWeek(mon); const bits = [b.weight!=null?`体重 平均${r1(b.weight)}kg`:"", b.bodyFat!=null?`体脂肪率 平均${r1(b.bodyFat)}%`:"", b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}`;
+    </div>${(()=>{ const b = bodyWeek(mon); const bits = [b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}`;
   let body = "";
   if(w){
     body = `${w.declaration?`<div class="decl">${esc(w.declaration)}</div>`:""}
@@ -1234,31 +1404,37 @@ function openConsult(o0){
   if(!o.mon) o.mon = mondayOf(today);
   if(!o.from){ o.to = today; o.from = addDays(today, -27); }
   const weeks = [...Array(12)].map((_,i)=>addDays(mondayOf(today), -7*i));
+  const body = o.kind==="body";
+  if(body && !BODY_PURPOSES.some(([k])=>k===o.purpose)) o.purpose = "review";
+  const gem = !!(window.RunGemini && RunGemini.status().configured);
   const draw = () => {
-    const c = buildConsult(o);
+    const c = body ? buildBodyConsult(o) : buildConsult(o);
     const long = encodeURIComponent(c.text).length > CHATGPT_MAX;
     openSheet(`<div class="row between"><h3>AIに相談する</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
       <div class="card">
-        <div class="field"><label for="cScope">何について相談するか</label><select id="cScope">${SCOPES.filter(([k])=>k!=="multi" || (o.ids||[]).length).map(([k,l])=>`<option value="${k}"${k===o.scope?" selected":""}>${l}</option>`).join("")}</select></div>
+        ${body ? `<div class="small"><b>体の記録</b>について相談します</div>` : `<div class="field"><label for="cScope">何について相談するか</label><select id="cScope">${SCOPES.filter(([k])=>k!=="multi" || (o.ids||[]).length).map(([k,l])=>`<option value="${k}"${k===o.scope?" selected":""}>${l}</option>`).join("")}</select></div>`}
         ${o.scope==="run" ? `<div class="field"><label for="cRun">記録</label><select id="cRun">${recent.slice(0,60).map(([id,r])=>`<option value="${esc(id)}"${id===o.id?" selected":""}>${r.date} ${r.distanceKm!=null?r1(r.distanceKm)+"km":""} ${fmtPace(r.paceSec)}</option>`).join("")}</select></div>` : ""}
         ${o.scope==="week" ? `<div class="field"><label for="cWeek">週</label><select id="cWeek">${(weeks.includes(o.mon)?weeks:[o.mon,...weeks]).map(m=>`<option value="${m}"${m===o.mon?" selected":""}>${md(m)}〜${md(addDays(m,6))}${m===mondayOf(today)?"（今週）":""}</option>`).join("")}</select></div>` : ""}
-        ${o.scope==="period" ? `<div class="grid2"><div class="field"><label for="cFrom">開始日</label><input type="date" id="cFrom" value="${o.from}"></div><div class="field"><label for="cTo">終了日</label><input type="date" id="cTo" value="${o.to}"></div></div>` : ""}
-        <div class="field"><label for="cPurpose">聞きたいこと</label><select id="cPurpose">${PURPOSES.map(([k,l])=>`<option value="${k}"${k===o.purpose?" selected":""}>${l}</option>`).join("")}</select></div>
-        <div class="small muted">記録 ${c.count}回分が入ります。${c.count?"":"この範囲に記録がありません。"}</div>
+        ${o.scope==="period" ? `<div class="btns seg flexwrap">${[[7,"1週間"],[28,"4週間"],[90,"3か月"]].map(([d,l])=>`<button class="btn ghost sm" data-cq="${d}">直近${l}</button>`).join("")}</div><div class="grid2"><div class="field"><label for="cFrom">開始日</label><input type="date" id="cFrom" value="${o.from}"></div><div class="field"><label for="cTo">終了日</label><input type="date" id="cTo" value="${o.to}"></div></div>` : ""}
+        <div class="field"><label for="cPurpose">聞きたいこと</label><select id="cPurpose">${(body?BODY_PURPOSES:PURPOSES).map(([k,l])=>`<option value="${k}"${k===o.purpose?" selected":""}>${l}</option>`).join("")}</select></div>
+        <div class="small muted">${body?`体の記録 ${c.count}日分`:`記録 ${c.count}回分`}が入ります。${c.count?"":"この範囲に記録がありません。"}</div>
       </div>
-      <div class="btns"><button class="btn primary" id="cGpt">ChatGPTで開く</button><button class="btn primary" id="cGem">Geminiで開く</button></div>
-      <div class="btns"><button class="btn ghost" id="cCopy">コピー</button>${navigator.share?`<button class="btn ghost" id="cShare">共有</button>`:""}<button class="btn ghost" id="cPaste">AIの回答を貼り付ける</button></div>
-      <div class="small muted">AIの回答が来たら、回答をコピーして「AIの回答を貼り付ける」へ。予定の案は直してからカレンダーに入れられ、成長メモは表と図で残せます。</div>
+      ${gem ? `<button class="btn primary" id="cAsk">このサイトでGeminiに聞く</button><div class="small muted">アプリを移らずに、ここで回答を読めます（モデル：${esc(RunGemini.status().model)}）。</div>` : `<div class="small muted">設定で Gemini の API キーを入れると、アプリを移らずにこのサイトの中で聞けます。</div>`}
+      <div class="btns"><button class="btn ${gem?"ghost":"primary"}" id="cGpt">ChatGPTで開く</button><button class="btn ${gem?"ghost":"primary"}" id="cGem">Geminiで開く</button></div>
+      <div class="btns"><button class="btn ghost" id="cCopy">コピー</button>${navigator.share?`<button class="btn ghost" id="cShare">共有</button>`:""}${body?"":`<button class="btn ghost" id="cPaste">AIの回答を貼り付ける</button>`}</div>
+      ${body?"":`<div class="small muted">AIの回答が来たら、回答をコピーして「AIの回答を貼り付ける」へ。予定の案は直してからカレンダーに入れられ、成長メモは表と図で残せます。</div>`}
       <div class="small muted">ChatGPTは文章が入った状態で開きます${long?"（今回は文章が長いので、コピーだけします。開いた画面に貼り付けてください）":""}。Geminiは文章をコピーしてから開くので、入力欄に貼り付けて送ってください。どちらも、開けなかったときはコピー済みの文章を貼り付けて使えます。</div>
       <div class="field"><label for="askTxt">相談用の文章</label><textarea id="askTxt" rows="10" readonly>${esc(c.text)}</textarea></div>`, ()=>{
       const re = (k, v) => { o[k] = v; draw(); };
-      $("cScope").onchange = e=>re("scope", e.target.value);
+      if($("cScope")) $("cScope").onchange = e=>re("scope", e.target.value);
+      document.querySelectorAll("[data-cq]").forEach(b=>b.onclick = ()=>{ o.to = logicalToday(); o.from = addDays(o.to, -(+b.dataset.cq-1)); draw(); });
       $("cPurpose").onchange = e=>re("purpose", e.target.value);
       if($("cRun")) $("cRun").onchange = e=>re("id", e.target.value);
       if($("cWeek")) $("cWeek").onchange = e=>re("mon", e.target.value);
       if($("cFrom")) $("cFrom").onchange = e=>{ if(e.target.value) re("from", e.target.value); };
       if($("cTo")) $("cTo").onchange = e=>{ if(e.target.value) re("to", e.target.value); };
       const selectAll = () => { const t = $("askTxt"); t.focus(); t.select(); };
+      if($("cAsk")) $("cAsk").onclick = ()=>openGeminiChat(c.text, {planDays: c.planDays, mon: o.scope==="week" ? o.mon : null, body, back: ()=>draw()});
       // 開く処理は押した直後に同じ流れで行う（iPhoneで新しいタブが止められないように）。コピーは待たない
       $("cGpt").onclick = ()=>{
         copyText(c.text).then(ok=>{ if(!ok) selectAll(); });
@@ -1278,6 +1454,44 @@ function openConsult(o0){
   draw();
 }
 const openAsk = mon => openConsult({scope:"week", mon, purpose:"week"});
+/* Gemini とのやりとり（このサイトの中）。最初の質問は相談文。続けて質問するときは、それまでのやりとりも送る。
+   やりとりは保存しない（予定・成長メモは「取り込む」で手帳に入れる） */
+function openGeminiChat(firstText, ctx){
+  const hist = [{role:"user", text:firstText}];
+  let busy = false, err = "", sheetId = "gem" + Date.now();
+  const draw = () => {
+    const turns = hist.map((h,i)=> i===0
+      ? `<details class="small"><summary>送った相談文</summary><pre class="small" style="white-space:pre-wrap">${esc(h.text)}</pre></details>`
+      : h.role==="user" ? `<div class="ai-q">${esc(h.text)}</div>` : `<div class="card ai-a">${RunGemini.answerHtml(h.text)}${h.cut?`<div class="small muted">（回答が長いため途中で切れています。「続きを書いて」と聞くと続きが読めます）</div>`:""}</div>`).join("");
+    const last = [...hist].reverse().find(h=>h.role==="model");
+    openSheet(`<div class="row between" id="${sheetId}"><h3>Geminiの回答</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
+      ${turns}
+      ${busy?`<div class="banner"><span class="spin"></span><span>Gemini が考えています…（10〜30秒ほど）</span></div>`:""}
+      ${err?`<div class="note bad small">${esc(err)}</div><button class="btn ghost" id="gRetry">もう一度送る</button>`:""}
+      ${last && !busy ? `<div class="btns">${ctx.body?"":`<button class="btn primary" id="gImport">予定・成長メモに取り込む</button>`}<button class="btn ghost" id="gCopy">回答をコピー</button></div>
+        ${ctx.body?"":`<div class="small muted">回答に「予定変更」や「成長メモ」があれば、取り込む画面で直してからカレンダーや記録に入れられます。</div>`}` : ""}
+      ${!busy ? `<div class="field"><label for="gFollow">続けて質問する</label><textarea id="gFollow" rows="2" placeholder="例：来週は火曜が走れません。予定を組み直して"></textarea></div>
+        <button class="btn ghost" id="gSend">送る</button>` : ""}
+      <button class="btn ghost sm" id="gBack">相談の画面に戻る</button>
+      <div class="small muted">回答は Gemini の考えで、まちがうこともあります。痛みや体調の不安があるときは、回答より休むことと受診を優先してください。</div>`, ()=>{
+      $("gBack").onclick = ()=>ctx.back();
+      if($("gRetry")) $("gRetry").onclick = ()=>send();
+      if($("gCopy")) $("gCopy").onclick = ()=>copyText(last.text).then(ok=>toast(ok ? "回答をコピーしました" : "コピーできませんでした"));
+      // 取り込むのは、予定変更・成長メモがある回答のうちいちばん新しいもの（続けて質問して予定を直してもらったときは、直した後の案）
+      if($("gImport")) $("gImport").onclick = ()=>{ const src = [...hist].reverse().find(h=>h.role==="model" && (parsePlanBlock(h.text).length || RunAI.parseGrowthBlock(h.text))) || last; openPasteDays(ctx.planDays||[], ctx.mon, src.text, "Gemini"); };
+      if($("gSend")) $("gSend").onclick = ()=>{ const t = $("gFollow").value.trim(); if(!t){ toast("質問を入れてください"); return; } hist.push({role:"user", text:t}); send(); };
+      const el = document.querySelector(".ai-a:last-of-type"); if(el && !busy) el.scrollIntoView({block:"start"});
+    });
+  };
+  async function send(){
+    busy = true; err = ""; draw();
+    try{ const r = await RunGemini.ask(hist); hist.push({role:"model", text:r.text, cut:r.cut}); }
+    catch(e){ err = e && e.message || "うまくいきませんでした。"; }
+    busy = false;
+    if(document.getElementById(sheetId)) draw(); // 閉じたあとに回答が来たときは、画面を出し直さない
+  }
+  send();
+}
 
 const TYPE_BY_LABEL = {"イージー":"easy","ジョグ":"easy","リカバリー":"recovery","ロング":"long","ロング走":"long","閾値":"threshold","閾値走":"threshold","テンポ走":"threshold","ペース走":"threshold","インターバル":"interval","レースペース":"race","レースペース走":"race","休み":"rest","休養":"rest","完全休養":"rest"};
 function parsePlanBlock(text){
@@ -1304,7 +1518,7 @@ function openPaste(mon){ openPasteDays([...Array(7)].map((_,i)=>addDays(mon,7+i)
    ・「成長メモ」ブロック → 表と図で見せ、保存すると記録タブの「AIの成長メモ」に残る
    days：相談した範囲の日付（範囲外の日付があれば知らせる）、mon：週の相談のときその週 */
 const TYPE_KEYS = ["easy","recovery","long","threshold","interval","race","rest"];
-function openPasteDays(days, mon){
+function openPasteDays(days, mon, text, ai){
   const range = new Set(days||[]);
   openSheet(`<div class="row between"><h3>AIの回答を取り込む</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
     <div class="small muted">AIの回答をまるごと貼り付けてください。「予定変更」の行は予定の案に、「成長メモ」は表と図にします。予定はカレンダーに入れる前に、ここで直せます。</div>
@@ -1315,6 +1529,7 @@ function openPasteDays(days, mon){
     if(!(navigator.clipboard && navigator.clipboard.readText)) clip.hidden = true;
     clip.onclick = async()=>{ try{ $("pasteTxt").value = await navigator.clipboard.readText(); read(); }catch(e){ toast("貼り付けできませんでした。入力欄を長押しして貼り付けてください"); } };
     $("pasteRead").onclick = ()=>read();
+    if(text){ $("pasteTxt").value = text; setTimeout(read, 0); }
     function read(){
       const text = $("pasteTxt").value;
       const items = parsePlanBlock(text), growth = RunAI.parseGrowthBlock(text);
@@ -1331,7 +1546,7 @@ function openPasteDays(days, mon){
       }
       if(growth){
         html += `<div class="sec-h" style="margin-top:8px"><h2>成長メモ</h2></div><div class="card">${RunAI.growthCardHtml(growth)}
-          <div class="field"><label for="gAi">使ったAI</label><select id="gAi"><option>ChatGPT</option><option>Gemini</option><option>その他</option></select></div>
+          <div class="field"><label for="gAi">使ったAI</label><select id="gAi">${["ChatGPT","Gemini","その他"].map(a=>`<option${a===ai?" selected":""}>${a}</option>`).join("")}</select></div>
           <button class="btn primary" id="gSave">成長メモとして保存</button></div>`;
       }
       area.innerHTML = html;
@@ -1499,6 +1714,29 @@ document.addEventListener("click", e=>{
     RunSync.syncNow().then(r=>{ render(); toast(r.ok ? "同期しました" : RunSync.status().error.msg); });
     return;
   }
+  if(e.target.id==="gemSave"){
+    const err = RunGemini.configure($("gemKey").value, $("gemModel").value);
+    if(err){ $("gemMsg").innerHTML = `<div class="note bad small">${esc(err)}</div>`; return; }
+    render(); toast("Gemini の設定を保存しました");
+    // 使えるモデルを確かめ、選んだモデルが無ければ、いちばん使いやすいもの（flash）に替える
+    RunGemini.listModels().then(ms=>{ if(!ms.length) return; S.gemModels = ms; if(!ms.includes(RunGemini.status().model)){ RunGemini.configure(null, ms[0]); toast(`モデルを ${ms[0]} にしました`); } if(S.tab==="set") render(); })
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+    return;
+  }
+  if(e.target.id==="gemModels"){
+    $("gemMsg").innerHTML = `<div class="small muted">読み込んでいます…</div>`;
+    RunGemini.listModels().then(ms=>{ if(!ms.length) throw new Error("使えるモデルが見つかりませんでした。"); S.gemModels = ms; render(); const el = $("gemSection"); if(el) el.scrollIntoView({block:"start"}); toast(`${ms.length}個のモデルを読み込みました。選んで「保存」を押してください`); })
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+    return;
+  }
+  if(e.target.id==="gemTest"){
+    $("gemMsg").innerHTML = `<div class="small muted">聞いています…</div>`;
+    RunGemini.ask([{role:"user", text:"接続の確認です。「つながりました」とだけ日本語で返してください。"}])
+      .then(r=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note ok small">Gemini の回答：${esc(r.text.trim().slice(0,60))}</div>`; })
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+    return;
+  }
+  if(e.target.id==="gemOff"){ RunGemini.clear(); S.gemModels = null; render(); toast("この端末から API キーを消しました"); return; }
   if(e.target.id==="syncNowBtn"){
     toast("同期しています…");
     RunSync.syncNow({manual:true}).then(r=>{ render(); toast(r.ok ? "同期しました" : RunSync.status().error.msg); });
@@ -1517,12 +1755,15 @@ document.addEventListener("click", e=>{
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
-  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-trend],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-consult-log],[data-answer-paste],[data-insight-del],[data-body-day],[data-body-period],[data-goto-bodyimport],.tab");
+  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-answer-paste],[data-insight-del],[data-body-day],[data-goto-bodyimport],[data-period],[data-consult-period],[data-consult-bweek],[data-old-bweeks],[data-page],.tab");
   if(!t) return;
   if(t.dataset.bodyDay){ openBody(t.dataset.bodyDay); return; }
-  if(t.dataset.bodyPeriod!=null){ UI.bodyDays = +t.dataset.bodyPeriod; saveUI(); render(); return; }
+  if(t.dataset.page){ S.page = t.dataset.page==="body" ? "body" : "run"; UI.page = S.page; saveUI(); S.cmp = null; render(); window.scrollTo(0,0); return; }
+  if(t.dataset.period){ const [pref, mode] = t.dataset.period.split(":"); UI[pref+"Period"] = mode; saveUI(); render(); return; }
+  if(t.dataset.consultPeriod){ const pref = t.dataset.consultPeriod, p = periodOf(pref); openConsult(pref==="body" ? {kind:"body", scope:"period", from:p.from, to:p.to, purpose:"review"} : {scope:"period", from:p.from, to:p.to, purpose:"growth"}); return; }
+  if(t.dataset.consultBweek){ const m = t.dataset.consultBweek; openConsult({kind:"body", scope:"period", from:m, to:addDays(m,6), purpose:"review"}); return; }
+  if(t.dataset.oldBweeks){ S.oldBodyWeeks = !S.oldBodyWeeks; render(); return; }
   if(t.dataset.gotoBodyimport){ S.tab = "set"; render(); const el = $("bodyImportSec"); if(el) el.scrollIntoView({block:"start"}); return; }
-  if(t.dataset.trend!=null){ UI.trendDays = +t.dataset.trend; saveUI(); render(); return; }
   if(t.dataset.cmpToggle){ S.cmp = S.cmp ? null : []; render(); return; }
   if(t.dataset.cmpGo){ if(S.cmp && S.cmp.length>=2) openCompare(S.cmp); return; }
   if(t.dataset.similar){ openSimilar(t.dataset.similar); return; }
@@ -1531,7 +1772,6 @@ document.addEventListener("click", e=>{
   if(t.dataset.answerPaste){ openPasteDays([], null); return; }
   if(t.dataset.insightDel){ const b = t; if(b.dataset.armed){ delete DB.insights[b.dataset.insightDel]; persist(); render(); toast("成長メモを消しました"); } else { b.dataset.armed = "1"; b.textContent = "もう一度押すと消す"; } return; }
   if(t.dataset.consultRun){ openConsult({scope:"run", id:t.dataset.consultRun, purpose:"review"}); return; }
-  if(t.dataset.consultLog!=null){ const d = +t.dataset.consultLog, to = logicalToday(); const first = Object.values(DB.runs).map(r=>r.date).sort()[0] || to; openConsult({scope:"period", from: d ? addDays(to, -(d-1)) : first, to, purpose:"growth"}); return; }
   if(t.dataset.run && S.cmp && S.tab==="log"){
     const i = S.cmp.indexOf(t.dataset.run);
     if(i>=0) S.cmp.splice(i,1); else if(S.cmp.length < RunViz.MAX_SERIES) S.cmp.push(t.dataset.run); else { toast(`比べられるのは${RunViz.MAX_SERIES}件までです`); return; }
@@ -1553,6 +1793,7 @@ document.addEventListener("click", e=>{
   if(t.dataset.gotoWeeks){ S.tab="weeks"; render(); window.scrollTo(0,0); return; }
 });
 document.addEventListener("change", e=>{
+  if(e.target.dataset && (e.target.dataset.pfrom || e.target.dataset.pto)){ const pref = e.target.dataset.pfrom || e.target.dataset.pto; if(e.target.value){ UI[pref+(e.target.dataset.pfrom?"From":"To")] = e.target.value; saveUI(); render(); } return; }
   if(e.target.id==="bodyField"){ UI.bodyField = e.target.value; saveUI(); render(); return; }
   if(e.target.id==="biShot" && e.target.files.length){ const fs = [...e.target.files]; e.target.value = ""; bodyShotImport(fs); return; }
   if(e.target.id==="biFile" && e.target.files[0]){ const f = e.target.files[0]; e.target.value = ""; bodyImport(f); return; }
@@ -1566,7 +1807,7 @@ const toTop = $("toTop");
 const onScroll = () => { toTop.hidden = window.scrollY < 600 || !!S.cmp; };
 window.addEventListener("scroll", onScroll, {passive:true});
 toTop.onclick = () => window.scrollTo({top:0, behavior:"smooth"});
-$("fab").onclick = ()=>openNewRun(S.tab==="cal"?S.sel:logicalToday());
+$("fab").onclick = ()=>{ const k = S.tab==="cal" ? S.sel : logicalToday(); if(isBody()) openBody(k); else openNewRun(k); };
 // 月を移す。dir：-1 で前の月、+1 で次の月。スワイプのときは、動いた向きから新しい月がすべり込むように見せる
 function goMonth(dir, slide){
   S.view.m += dir; if(S.view.m<0){S.view.m=11;S.view.y--;} if(S.view.m>11){S.view.m=0;S.view.y++;}
