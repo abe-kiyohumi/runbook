@@ -67,3 +67,39 @@ test("キーの貼り付け：空白・改行・見えない文字・引用符�
   assert.equal(G.configure("AQ.Ab8FAKE-new.format_key_0000000000", ""), null);                // 新しい形のキー（点を含む）も通す
   G.clear();
 });
+
+/* ---------- 送る（fetch の代わりを使う。通信はしない） ---------- */
+function fakeFetch(handler){
+  const calls = [];
+  globalThis.fetch = async (url, opts) => { calls.push(url); const [status, body] = handler(url, opts); return {ok: status < 400, status, json: async () => body}; };
+  return calls;
+}
+const okBody = t => ({candidates: [{content: {parts: [{text: t}]}, finishReason: "STOP"}]});
+const LIST = {models: ["gemini-old-flash", "gemini-9-flash-lite", "gemini-9-flash", "gemini-9-pro"].map(n => ({name: "models/" + n, supportedGenerationMethods: ["generateContent"]}))};
+test("送る：選んだモデルが見つからない（404）ときは、使えるモデルを順に試して切り替える", async () => {
+  G.clear(); G.configure(FAKE, "gemini-old-flash");
+  const calls = fakeFetch(url => {
+    if(/\/models\?/.test(url)) return [200, LIST];
+    if(/gemini-9-flash:/.test(url)) return [200, okBody("つながりました")];
+    return [404, {error: {message: "models/x is not found"}}];
+  });
+  const r = await G.ask([{role: "user", text: "テスト"}]);
+  assert.equal(r.text, "つながりました");
+  assert.equal(r.switchedTo, "gemini-9-flash");
+  assert.equal(G.status().model, "gemini-9-flash");            // 次からは切り替えたモデルを使う
+  assert.ok(!calls.some(u => /gemini-old-flash:.*/.test(u) && calls.indexOf(u) > 0)); // 見つからなかったモデルは試し直さない
+  G.clear();
+});
+test("送る：404 以外（上限など）は切り替えずにそのまま知らせる", async () => {
+  G.clear(); G.configure(FAKE, "gemini-9-flash");
+  fakeFetch(() => [429, {error: {message: "quota"}}]);
+  await assert.rejects(G.ask([{role: "user", text: "テスト"}]), /上限/);
+  assert.equal(G.status().model, "gemini-9-flash");
+  G.clear();
+});
+test("送る：どのモデルも使えなければ、その旨を知らせる", async () => {
+  G.clear(); G.configure(FAKE, "gemini-old-flash");
+  fakeFetch(url => /\/models\?/.test(url) ? [200, LIST] : [404, {error: {message: "not found"}}]);
+  await assert.rejects(G.ask([{role: "user", text: "テスト"}]), /使えるモデルが見つかりませんでした（3個試しました）/);
+  G.clear();
+});

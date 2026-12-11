@@ -75,15 +75,32 @@ async function call(path, opts){
   try{ res = await root.fetch(`${BASE}/${path}`, {...opts, headers: {"x-goog-api-key": c.key, ...(opts && opts.body ? {"Content-Type":"application/json"} : {})}}); }
   catch(e){ if(e && e.name === "AbortError") throw e; throw new Error("通信できませんでした。電波のよいところで試してください。"); }
   let body = null; try{ body = await res.json(); }catch(e){}
-  if(!res.ok) throw new Error(errorMessage(res.status, body));
+  if(!res.ok){ const e = new Error(errorMessage(res.status, body)); e.status = res.status; e.detail = body && body.error && body.error.message || ""; throw e; }
   return body;
 }
-/* history を送って回答の文字を返す */
+const generate = (model, history, signal) => call(`models/${encodeURIComponent(model)}:generateContent`, {method:"POST", body: JSON.stringify(buildRequest(history)), signal});
+/* history を送って回答の文字を返す。
+   選んだモデルが見つからない・使えない（404。古くなって終わったモデルなど）ときは、このキーで使えるモデルを順に試し、
+   使えたモデルに自動で切り替えて保存する（結果の switchedTo に新しいモデル名） */
 async function ask(history, signal){
-  const j = await call(`models/${encodeURIComponent(status().model)}:generateContent`, {method:"POST", body: JSON.stringify(buildRequest(history)), signal});
+  const cur = status().model;
+  let j, switchedTo = null;
+  try{ j = await generate(cur, history, signal); }
+  catch(e){
+    if(e.status !== 404) throw e;
+    let list = [];
+    try{ list = (await listModels()).filter(m=>m !== cur); }catch(e2){ throw e; }
+    let last = e;
+    for(const m of list.slice(0, 6)){
+      try{ j = await generate(m, history, signal); switchedTo = m; break; }
+      catch(e3){ last = e3; if(e3.status !== 404 && e3.status !== 400 && e3.status !== 403) throw e3; }
+    }
+    if(!switchedTo){ const err = new Error(list.length ? `このキーで使えるモデルが見つかりませんでした（${list.length}個試しました）。Google AI Studio でキーが有効か確かめてください。` : last.message); err.status = last.status; throw err; }
+    configure(null, switchedTo);
+  }
   const r = parseResponse(j);
   if(r.error) throw new Error(r.error);
-  return r;
+  return {...r, switchedTo};
 }
 async function listModels(){ return pickModels(await call("models?pageSize=200", {method:"GET"})); }
 
