@@ -1,9 +1,10 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.20";
+const APP_VERSION = "2.21";
 /* 更新の内容（新しい順）。バージョンを上げたら、ここにも本人向けのやさしい言葉で足す。
    画面上部のバージョン（v2.19 など）を押すと出る */
 const CHANGELOG = [
+  ["2.21", "2026-12-11", ["Gemini で、無料の枠では使えないモデルに当たって「上限に達しました」と出る問題を直しました。無料で使えるモデルを自動で探して切り替えます", "うまくいかなかったときに、Google からの説明も見られるようにしました"]],
   ["2.20", "2026-12-11", ["Gemini で「選んだモデルが見つかりませんでした」と出る問題を直しました。使えるモデルを自動で探して切り替えます"]],
   ["2.19", "2026-12-11", ["Gemini の API キーが「形が違う」と断られて保存できない問題を直しました", "体のページから、体重計アプリの「データの比較」画面の画像で記録を追加できるようにしました（体の記録タブ・体のカレンダー・右下の＋）", "バージョンを押すと、このように更新の内容を見られるようにしました"]],
   ["2.18", "2026-12-11", ["画面上部で「ランニング」と「体」のページを切り替えられるようにしました。それぞれにカレンダー・週のまとめ・記録があります", "記録タブで期間（1か月・3か月・1年・全期間・期間を指定）を選び、その期間をAIに相談できるようにしました", "自分の API キーを入れると、アプリを移らずにこのサイトの中で Gemini に相談し、続けて質問できるようにしました"]],
@@ -291,6 +292,8 @@ function renderLog(){
     <div class="stat"><b class="num">${r1(total)}</b><span>累計 km</span></div></div></div>`;
   return storeNote()+head+periodCard("run", "ランの記録")+(list.length>=2?trendsHtml(list):"")+insightsHtml()+logListHtml(list);
 }
+/* Gemini のエラーの表示（説明＋Google からの説明（英語）を開いて見られる） */
+const gemErrHtml = e => `<div class="note bad small">${esc(e && e.message || String(e))}${e && e.detail ? `<details><summary>Google からの説明（英語）</summary><div class="num" style="word-break:break-all">${esc(String(e.detail).slice(0,600))}</div></details>` : ""}</div>`;
 /* Gemini に直接聞く設定（本人の API キー。キーはこの端末だけに保存し、同期・バックアップには入れない） */
 function geminiCard(){
   const g = RunGemini.status();
@@ -1504,7 +1507,7 @@ function openGeminiChat(firstText, ctx){
     openSheet(`<div class="row between" id="${sheetId}"><h3>Geminiの回答</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
       ${turns}
       ${busy?`<div class="banner"><span class="spin"></span><span>Gemini が考えています…（10〜30秒ほど）</span></div>`:""}
-      ${err?`<div class="note bad small">${esc(err)}</div><button class="btn ghost" id="gRetry">もう一度送る</button>`:""}
+      ${err?`${gemErrHtml(err)}<button class="btn ghost" id="gRetry">もう一度送る</button>`:""}
       ${last && !busy ? `<div class="btns">${ctx.body?"":`<button class="btn primary" id="gImport">予定・成長メモに取り込む</button>`}<button class="btn ghost" id="gCopy">回答をコピー</button></div>
         ${ctx.body?"":`<div class="small muted">回答に「予定変更」や「成長メモ」があれば、取り込む画面で直してからカレンダーや記録に入れられます。</div>`}` : ""}
       ${!busy ? `<div class="field"><label for="gFollow">続けて質問する</label><textarea id="gFollow" rows="2" placeholder="例：来週は火曜が走れません。予定を組み直して"></textarea></div>
@@ -1523,7 +1526,7 @@ function openGeminiChat(firstText, ctx){
   async function send(){
     busy = true; err = ""; draw();
     try{ const r = await RunGemini.ask(hist); hist.push({role:"model", text:r.text, cut:r.cut}); if(r.switchedTo) toast(`モデルを ${r.switchedTo} に切り替えました`); }
-    catch(e){ err = e && e.message || "うまくいきませんでした。"; }
+    catch(e){ err = e || new Error("うまくいきませんでした。"); }
     busy = false;
     if(document.getElementById(sheetId)) draw(); // 閉じたあとに回答が来たときは、画面を出し直さない
   }
@@ -1757,20 +1760,20 @@ document.addEventListener("click", e=>{
     render(); toast("Gemini の設定を保存しました");
     // 使えるモデルを確かめ、選んだモデルが無ければ、いちばん使いやすいもの（flash）に替える
     RunGemini.listModels().then(ms=>{ if(!ms.length) return; S.gemModels = ms; if(!ms.includes(RunGemini.status().model)){ RunGemini.configure(null, ms[0]); toast(`モデルを ${ms[0]} にしました`); } if(S.tab==="set") render(); })
-      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = gemErrHtml(err); });
     return;
   }
   if(e.target.id==="gemModels"){
     $("gemMsg").innerHTML = `<div class="small muted">読み込んでいます…</div>`;
     RunGemini.listModels().then(ms=>{ if(!ms.length) throw new Error("使えるモデルが見つかりませんでした。"); S.gemModels = ms; render(); const el = $("gemSection"); if(el) el.scrollIntoView({block:"start"}); toast(`${ms.length}個のモデルを読み込みました。選んで「保存」を押してください`); })
-      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = gemErrHtml(err); });
     return;
   }
   if(e.target.id==="gemTest"){
     $("gemMsg").innerHTML = `<div class="small muted">聞いています…</div>`;
     RunGemini.ask([{role:"user", text:"接続の確認です。「つながりました」とだけ日本語で返してください。"}])
       .then(r=>{ if(r.switchedTo){ render(); toast(`モデルを ${r.switchedTo} に切り替えました`); } const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note ok small">Gemini の回答：${esc(r.text.trim().slice(0,60))}${r.switchedTo?`<br>（使えるモデル ${esc(r.switchedTo)} に切り替えました）`:""}</div>`; })
-      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = gemErrHtml(err); });
     return;
   }
   if(e.target.id==="gemOff"){ RunGemini.clear(); S.gemModels = null; render(); toast("この端末から API キーを消しました"); return; }
