@@ -1,9 +1,10 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.19";
+const APP_VERSION = "2.20";
 /* 更新の内容（新しい順）。バージョンを上げたら、ここにも本人向けのやさしい言葉で足す。
    画面上部のバージョン（v2.19 など）を押すと出る */
 const CHANGELOG = [
+  ["2.20", "2026-12-11", ["Gemini で「選んだモデルが見つかりませんでした」と出る問題を直しました。使えるモデルを自動で探して切り替えます"]],
   ["2.19", "2026-12-11", ["Gemini の API キーが「形が違う」と断られて保存できない問題を直しました", "体のページから、体重計アプリの「データの比較」画面の画像で記録を追加できるようにしました（体の記録タブ・体のカレンダー・右下の＋）", "バージョンを押すと、このように更新の内容を見られるようにしました"]],
   ["2.18", "2026-12-11", ["画面上部で「ランニング」と「体」のページを切り替えられるようにしました。それぞれにカレンダー・週のまとめ・記録があります", "記録タブで期間（1か月・3か月・1年・全期間・期間を指定）を選び、その期間をAIに相談できるようにしました", "自分の API キーを入れると、アプリを移らずにこのサイトの中で Gemini に相談し、続けて質問できるようにしました"]],
   ["2.17", "2026-12-11", ["体重・体組成を記録できるようにしました（体重計アプリの書き出しファイル・比較画面のスクショ・手入力）", "体の記録の推移を、7日間の平均の線と4週前との差で見られるようにしました"]],
@@ -1521,7 +1522,7 @@ function openGeminiChat(firstText, ctx){
   };
   async function send(){
     busy = true; err = ""; draw();
-    try{ const r = await RunGemini.ask(hist); hist.push({role:"model", text:r.text, cut:r.cut}); }
+    try{ const r = await RunGemini.ask(hist); hist.push({role:"model", text:r.text, cut:r.cut}); if(r.switchedTo) toast(`モデルを ${r.switchedTo} に切り替えました`); }
     catch(e){ err = e && e.message || "うまくいきませんでした。"; }
     busy = false;
     if(document.getElementById(sheetId)) draw(); // 閉じたあとに回答が来たときは、画面を出し直さない
@@ -1768,7 +1769,7 @@ document.addEventListener("click", e=>{
   if(e.target.id==="gemTest"){
     $("gemMsg").innerHTML = `<div class="small muted">聞いています…</div>`;
     RunGemini.ask([{role:"user", text:"接続の確認です。「つながりました」とだけ日本語で返してください。"}])
-      .then(r=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note ok small">Gemini の回答：${esc(r.text.trim().slice(0,60))}</div>`; })
+      .then(r=>{ if(r.switchedTo){ render(); toast(`モデルを ${r.switchedTo} に切り替えました`); } const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note ok small">Gemini の回答：${esc(r.text.trim().slice(0,60))}${r.switchedTo?`<br>（使えるモデル ${esc(r.switchedTo)} に切り替えました）`:""}</div>`; })
       .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
     return;
   }
