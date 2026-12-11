@@ -14,11 +14,20 @@ function save(c){ try{ root.localStorage.setItem(STORE, JSON.stringify(c)); retu
 const status = () => { const c = load(); return {configured: !!c.key, model: c.model || DEFAULT_MODEL, keyTail: c.key ? c.key.slice(-4) : ""}; };
 function configure(key, model){
   const c = load();
-  if(key != null){ const k = String(key).trim(); if(k) c.key = k; }
+  if(key != null){ const k = cleanKey(key); if(k) c.key = k; }
   if(model) c.model = String(model).trim();
   if(!c.key) return "API キーを入れてください。";
-  if(!/^[A-Za-z0-9_\-]{20,}$/.test(c.key)) return "API キーの形が違うようです。Google AI Studio で作ったキーをそのまま貼ってください。";
+  // キーの形は Google の都合で変わることがあるので、細かくは決めつけない（正しいかは「試しに聞く」で Google に確かめる）
+  if(c.key.length < 20 || /[^\x21-\x7e]/.test(c.key)) return "API キーを読み取れませんでした。Google AI Studio の「API キー」の画面で、キーの横のコピーのボタンを押してから貼ってください。";
   return save(c) ? null : "この端末に保存できませんでした。";
+}
+/* 貼り付けたときに混ざりやすいもの（空白・改行・見えない文字・かぎかっこ・引用符・「key=」など）を取り除く */
+function cleanKey(v){
+  let k = String(v||"").normalize("NFKC").replace(/[\s\u200b-\u200d\u2060\ufeff]/g, "");
+  k = k.replace(/^["'「『“‘]+|["'」』”’]+$/g, "");
+  const m = k.match(/(?:key=|apikey[:=]|GEMINI_API_KEY=|GOOGLE_API_KEY=)([^&]+)/i);
+  if(m) k = m[1];
+  return k;
 }
 const clear = () => { try{ root.localStorage.removeItem(STORE); }catch(e){} };
 
@@ -96,7 +105,7 @@ function answerHtml(text){
   return out.join("");
 }
 
-const api = {STORE, DEFAULT_MODEL, status, configure, clear, buildRequest, parseResponse, errorMessage, pickModels, ask, listModels, answerHtml};
+const api = {STORE, DEFAULT_MODEL, status, configure, cleanKey, clear, buildRequest, parseResponse, errorMessage, pickModels, ask, listModels, answerHtml};
 if(typeof module !== "undefined" && module.exports) module.exports = api;
 else root.RunGemini = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -13,7 +13,8 @@ const FAKE = "AIzaFAKE_key_for_tests_0000000000";
 test("設定：キーとモデルを記録データとは別の場所に保存し、消せる", () => {
   assert.equal(G.status().configured, false);
   assert.match(G.configure("", ""), /入れてください/);
-  assert.match(G.configure("あいう", ""), /形が違う/);
+  assert.match(G.configure("あいう", ""), /読み取れません/);
+  assert.match(G.configure("short", ""), /読み取れません/);
   G.clear();
   assert.equal(G.configure(FAKE, "gemini-test-flash"), null);
   assert.deepEqual(G.status(), {configured: true, model: "gemini-test-flash", keyTail: "0000"});
@@ -55,4 +56,14 @@ test("回答の表示：太字・見出し・箇条書き・コードブロッ�
   assert.match(h, /・<b>良い<\/b>点/);
   assert.match(h, /&lt;script&gt;/);
   assert.match(h, /<pre class="ai-code">予定変更\n2026-12-14 イージー 5km<\/pre>/);
+});
+
+test("キーの貼り付け：空白・改行・見えない文字・引用符・「key=」を取り除き、形の違うキーも受け付ける", () => {
+  assert.equal(G.cleanKey(" AIzaFAKE_key\n_for_tests_00\u200b00 "), "AIzaFAKE_key_for_tests_0000");
+  assert.equal(G.cleanKey("「AIzaFAKEkeyfortests000000000」"), "AIzaFAKEkeyfortests000000000");
+  assert.equal(G.cleanKey("GEMINI_API_KEY=AIzaFAKEkeyfortests000000000"), "AIzaFAKEkeyfortests000000000");
+  assert.equal(G.cleanKey("ＡＩｚａFAKEkeyfortests000000000"), "AIzaFAKEkeyfortests000000000");  // 全角は半角に
+  G.clear();
+  assert.equal(G.configure("AQ.Ab8FAKE-new.format_key_0000000000", ""), null);                // 新しい形のキー（点を含む）も通す
+  G.clear();
 });
