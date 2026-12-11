@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.18";
+const APP_VERSION = "2.19";
 
 /* ---------- constants ---------- */
 const TYPES = {
