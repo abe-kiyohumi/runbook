@@ -261,6 +261,24 @@ function renderLog(){
     <div class="stat"><b class="num">${r1(total)}</b><span>累計 km</span></div></div></div>`;
   return storeNote()+head+periodCard("run", "ランの記録")+(list.length>=2?trendsHtml(list):"")+insightsHtml()+logListHtml(list);
 }
+/* Gemini に直接聞く設定（本人の API キー。キーはこの端末だけに保存し、同期・バックアップには入れない） */
+function geminiCard(){
+  const g = RunGemini.status();
+  const models = S.gemModels || [g.model];
+  return `<div class="section" id="gemSection"><div class="card"><b>AIに直接聞く（Gemini）</b>
+    <div class="small muted">自分の Gemini の API キーを入れると、「AIに相談する」の画面で、アプリを移らずにこのサイトの中で Gemini の回答を読めます。続けて質問することもできます。</div>
+    ${g.configured?`<div class="small">API キー：設定済み（末尾 ${esc(g.keyTail)}）・モデル：<b>${esc(g.model)}</b></div>`:`<div class="small muted">今は未設定です。未設定のあいだは、これまでどおり ChatGPT／Gemini のアプリを開いて相談します。</div>`}
+    <div class="field"><label for="gemKey">API キー${g.configured?"（入れ直すときだけ）":""}</label><input id="gemKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…"></div>
+    <div class="field"><label for="gemModel">モデル</label><select id="gemModel">${(models.includes(g.model)?models:[g.model,...models]).map(m=>`<option${m===g.model?" selected":""}>${esc(m)}</option>`).join("")}</select></div>
+    <details class="small"><summary>API キーの作り方と注意</summary><ol class="clean-ol">
+      <li>Google AI Studio（aistudio.google.com）に Google アカウントでログインする</li>
+      <li>「Get API key」→「API キーを作成」で作ったキーをコピーして、ここに貼る</li></ol>
+      <div>キーはこの端末の中だけに保存し、同期・バックアップ・相談文には入りません。チャット・Issue・メモなど、ほかの場所には貼らないでください。端末ごとに入れてください。</div>
+      <div>無料の枠では、送った内容（プロフィール・記録）が Google のサービス改善に使われることがあります。また、1分・1日あたりに使える回数に上限があります。</div></details>
+    <div class="btns"><button class="btn primary" id="gemSave">保存</button>${g.configured?`<button class="btn ghost" id="gemTest">試しに聞く</button><button class="btn ghost" id="gemModels">使えるモデルを読み込む</button>`:""}</div>
+    <div id="gemMsg"></div>
+    ${g.configured?`<button class="btn ghost" id="gemOff">この端末から API キーを消す</button>`:""}</div></div>`;
+}
 /* 設定タブ：記録そのもの以外（同期・相談用プロフィール・ヘルスケアの取り込み・バックアップ・データの引っ越し） */
 function renderSettings(){
   const prof = `<div class="section"><div class="card"><b>相談用プロフィール</b>
@@ -278,7 +296,7 @@ function renderSettings(){
     <label class="btn ghost" for="biShot" style="text-align:center">「データの比較」画面のスクショから読み取る<input type="file" id="biShot" accept="image/*" multiple hidden></label>
     <div class="small muted">INSMART Health の「データの比較」画面（2回分の測定が左右に並ぶ一覧）のスクショを選ぶと、全項目を読み取ります。何枚でも選べます。読み取ったあと、測定ごとに記録するかどうかを選べます。</div>
     <label class="btn ghost" for="biFile" style="text-align:center">書き出しファイルを選んで取り込む<input type="file" id="biFile" accept=".csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label></div></div>`;
-  const backup = (window.RunSync ? syncCard() : "") + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
+  const backup = (window.RunSync ? syncCard() : "") + (window.RunGemini ? geminiCard() : "") + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
     <div class="small muted">${window.RunSync && RunSync.status().configured ? "データはこの端末と GitHub（非公開）に保存されています。" : "データはこのスマホの中だけに保存されています。"}機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
     <div class="btns"><button class="btn ghost" id="exportBtn">データを書き出す</button><label class="btn ghost" for="importFile" style="text-align:center">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div></div></div>
     <div class="section"><div class="card"><b>データの引っ越し（Safari ⇄ ホーム画面のアプリ）</b>
@@ -1388,6 +1406,7 @@ function openConsult(o0){
   const weeks = [...Array(12)].map((_,i)=>addDays(mondayOf(today), -7*i));
   const body = o.kind==="body";
   if(body && !BODY_PURPOSES.some(([k])=>k===o.purpose)) o.purpose = "review";
+  const gem = !!(window.RunGemini && RunGemini.status().configured);
   const draw = () => {
     const c = body ? buildBodyConsult(o) : buildConsult(o);
     const long = encodeURIComponent(c.text).length > CHATGPT_MAX;
@@ -1400,7 +1419,8 @@ function openConsult(o0){
         <div class="field"><label for="cPurpose">聞きたいこと</label><select id="cPurpose">${(body?BODY_PURPOSES:PURPOSES).map(([k,l])=>`<option value="${k}"${k===o.purpose?" selected":""}>${l}</option>`).join("")}</select></div>
         <div class="small muted">${body?`体の記録 ${c.count}日分`:`記録 ${c.count}回分`}が入ります。${c.count?"":"この範囲に記録がありません。"}</div>
       </div>
-      <div class="btns"><button class="btn primary" id="cGpt">ChatGPTで開く</button><button class="btn primary" id="cGem">Geminiで開く</button></div>
+      ${gem ? `<button class="btn primary" id="cAsk">このサイトでGeminiに聞く</button><div class="small muted">アプリを移らずに、ここで回答を読めます（モデル：${esc(RunGemini.status().model)}）。</div>` : `<div class="small muted">設定で Gemini の API キーを入れると、アプリを移らずにこのサイトの中で聞けます。</div>`}
+      <div class="btns"><button class="btn ${gem?"ghost":"primary"}" id="cGpt">ChatGPTで開く</button><button class="btn ${gem?"ghost":"primary"}" id="cGem">Geminiで開く</button></div>
       <div class="btns"><button class="btn ghost" id="cCopy">コピー</button>${navigator.share?`<button class="btn ghost" id="cShare">共有</button>`:""}${body?"":`<button class="btn ghost" id="cPaste">AIの回答を貼り付ける</button>`}</div>
       ${body?"":`<div class="small muted">AIの回答が来たら、回答をコピーして「AIの回答を貼り付ける」へ。予定の案は直してからカレンダーに入れられ、成長メモは表と図で残せます。</div>`}
       <div class="small muted">ChatGPTは文章が入った状態で開きます${long?"（今回は文章が長いので、コピーだけします。開いた画面に貼り付けてください）":""}。Geminiは文章をコピーしてから開くので、入力欄に貼り付けて送ってください。どちらも、開けなかったときはコピー済みの文章を貼り付けて使えます。</div>
@@ -1414,6 +1434,7 @@ function openConsult(o0){
       if($("cFrom")) $("cFrom").onchange = e=>{ if(e.target.value) re("from", e.target.value); };
       if($("cTo")) $("cTo").onchange = e=>{ if(e.target.value) re("to", e.target.value); };
       const selectAll = () => { const t = $("askTxt"); t.focus(); t.select(); };
+      if($("cAsk")) $("cAsk").onclick = ()=>openGeminiChat(c.text, {planDays: c.planDays, mon: o.scope==="week" ? o.mon : null, body, back: ()=>draw()});
       // 開く処理は押した直後に同じ流れで行う（iPhoneで新しいタブが止められないように）。コピーは待たない
       $("cGpt").onclick = ()=>{
         copyText(c.text).then(ok=>{ if(!ok) selectAll(); });
@@ -1433,6 +1454,44 @@ function openConsult(o0){
   draw();
 }
 const openAsk = mon => openConsult({scope:"week", mon, purpose:"week"});
+/* Gemini とのやりとり（このサイトの中）。最初の質問は相談文。続けて質問するときは、それまでのやりとりも送る。
+   やりとりは保存しない（予定・成長メモは「取り込む」で手帳に入れる） */
+function openGeminiChat(firstText, ctx){
+  const hist = [{role:"user", text:firstText}];
+  let busy = false, err = "", sheetId = "gem" + Date.now();
+  const draw = () => {
+    const turns = hist.map((h,i)=> i===0
+      ? `<details class="small"><summary>送った相談文</summary><pre class="small" style="white-space:pre-wrap">${esc(h.text)}</pre></details>`
+      : h.role==="user" ? `<div class="ai-q">${esc(h.text)}</div>` : `<div class="card ai-a">${RunGemini.answerHtml(h.text)}${h.cut?`<div class="small muted">（回答が長いため途中で切れています。「続きを書いて」と聞くと続きが読めます）</div>`:""}</div>`).join("");
+    const last = [...hist].reverse().find(h=>h.role==="model");
+    openSheet(`<div class="row between" id="${sheetId}"><h3>Geminiの回答</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
+      ${turns}
+      ${busy?`<div class="banner"><span class="spin"></span><span>Gemini が考えています…（10〜30秒ほど）</span></div>`:""}
+      ${err?`<div class="note bad small">${esc(err)}</div><button class="btn ghost" id="gRetry">もう一度送る</button>`:""}
+      ${last && !busy ? `<div class="btns">${ctx.body?"":`<button class="btn primary" id="gImport">予定・成長メモに取り込む</button>`}<button class="btn ghost" id="gCopy">回答をコピー</button></div>
+        ${ctx.body?"":`<div class="small muted">回答に「予定変更」や「成長メモ」があれば、取り込む画面で直してからカレンダーや記録に入れられます。</div>`}` : ""}
+      ${!busy ? `<div class="field"><label for="gFollow">続けて質問する</label><textarea id="gFollow" rows="2" placeholder="例：来週は火曜が走れません。予定を組み直して"></textarea></div>
+        <button class="btn ghost" id="gSend">送る</button>` : ""}
+      <button class="btn ghost sm" id="gBack">相談の画面に戻る</button>
+      <div class="small muted">回答は Gemini の考えで、まちがうこともあります。痛みや体調の不安があるときは、回答より休むことと受診を優先してください。</div>`, ()=>{
+      $("gBack").onclick = ()=>ctx.back();
+      if($("gRetry")) $("gRetry").onclick = ()=>send();
+      if($("gCopy")) $("gCopy").onclick = ()=>copyText(last.text).then(ok=>toast(ok ? "回答をコピーしました" : "コピーできませんでした"));
+      // 取り込むのは、予定変更・成長メモがある回答のうちいちばん新しいもの（続けて質問して予定を直してもらったときは、直した後の案）
+      if($("gImport")) $("gImport").onclick = ()=>{ const src = [...hist].reverse().find(h=>h.role==="model" && (parsePlanBlock(h.text).length || RunAI.parseGrowthBlock(h.text))) || last; openPasteDays(ctx.planDays||[], ctx.mon, src.text, "Gemini"); };
+      if($("gSend")) $("gSend").onclick = ()=>{ const t = $("gFollow").value.trim(); if(!t){ toast("質問を入れてください"); return; } hist.push({role:"user", text:t}); send(); };
+      const el = document.querySelector(".ai-a:last-of-type"); if(el && !busy) el.scrollIntoView({block:"start"});
+    });
+  };
+  async function send(){
+    busy = true; err = ""; draw();
+    try{ const r = await RunGemini.ask(hist); hist.push({role:"model", text:r.text, cut:r.cut}); }
+    catch(e){ err = e && e.message || "うまくいきませんでした。"; }
+    busy = false;
+    if(document.getElementById(sheetId)) draw(); // 閉じたあとに回答が来たときは、画面を出し直さない
+  }
+  send();
+}
 
 const TYPE_BY_LABEL = {"イージー":"easy","ジョグ":"easy","リカバリー":"recovery","ロング":"long","ロング走":"long","閾値":"threshold","閾値走":"threshold","テンポ走":"threshold","ペース走":"threshold","インターバル":"interval","レースペース":"race","レースペース走":"race","休み":"rest","休養":"rest","完全休養":"rest"};
 function parsePlanBlock(text){
@@ -1459,7 +1518,7 @@ function openPaste(mon){ openPasteDays([...Array(7)].map((_,i)=>addDays(mon,7+i)
    ・「成長メモ」ブロック → 表と図で見せ、保存すると記録タブの「AIの成長メモ」に残る
    days：相談した範囲の日付（範囲外の日付があれば知らせる）、mon：週の相談のときその週 */
 const TYPE_KEYS = ["easy","recovery","long","threshold","interval","race","rest"];
-function openPasteDays(days, mon){
+function openPasteDays(days, mon, text, ai){
   const range = new Set(days||[]);
   openSheet(`<div class="row between"><h3>AIの回答を取り込む</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
     <div class="small muted">AIの回答をまるごと貼り付けてください。「予定変更」の行は予定の案に、「成長メモ」は表と図にします。予定はカレンダーに入れる前に、ここで直せます。</div>
@@ -1470,6 +1529,7 @@ function openPasteDays(days, mon){
     if(!(navigator.clipboard && navigator.clipboard.readText)) clip.hidden = true;
     clip.onclick = async()=>{ try{ $("pasteTxt").value = await navigator.clipboard.readText(); read(); }catch(e){ toast("貼り付けできませんでした。入力欄を長押しして貼り付けてください"); } };
     $("pasteRead").onclick = ()=>read();
+    if(text){ $("pasteTxt").value = text; setTimeout(read, 0); }
     function read(){
       const text = $("pasteTxt").value;
       const items = parsePlanBlock(text), growth = RunAI.parseGrowthBlock(text);
@@ -1486,7 +1546,7 @@ function openPasteDays(days, mon){
       }
       if(growth){
         html += `<div class="sec-h" style="margin-top:8px"><h2>成長メモ</h2></div><div class="card">${RunAI.growthCardHtml(growth)}
-          <div class="field"><label for="gAi">使ったAI</label><select id="gAi"><option>ChatGPT</option><option>Gemini</option><option>その他</option></select></div>
+          <div class="field"><label for="gAi">使ったAI</label><select id="gAi">${["ChatGPT","Gemini","その他"].map(a=>`<option${a===ai?" selected":""}>${a}</option>`).join("")}</select></div>
           <button class="btn primary" id="gSave">成長メモとして保存</button></div>`;
       }
       area.innerHTML = html;
@@ -1654,6 +1714,29 @@ document.addEventListener("click", e=>{
     RunSync.syncNow().then(r=>{ render(); toast(r.ok ? "同期しました" : RunSync.status().error.msg); });
     return;
   }
+  if(e.target.id==="gemSave"){
+    const err = RunGemini.configure($("gemKey").value, $("gemModel").value);
+    if(err){ $("gemMsg").innerHTML = `<div class="note bad small">${esc(err)}</div>`; return; }
+    render(); toast("Gemini の設定を保存しました");
+    // 使えるモデルを確かめ、選んだモデルが無ければ、いちばん使いやすいもの（flash）に替える
+    RunGemini.listModels().then(ms=>{ if(!ms.length) return; S.gemModels = ms; if(!ms.includes(RunGemini.status().model)){ RunGemini.configure(null, ms[0]); toast(`モデルを ${ms[0]} にしました`); } if(S.tab==="set") render(); })
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+    return;
+  }
+  if(e.target.id==="gemModels"){
+    $("gemMsg").innerHTML = `<div class="small muted">読み込んでいます…</div>`;
+    RunGemini.listModels().then(ms=>{ if(!ms.length) throw new Error("使えるモデルが見つかりませんでした。"); S.gemModels = ms; render(); const el = $("gemSection"); if(el) el.scrollIntoView({block:"start"}); toast(`${ms.length}個のモデルを読み込みました。選んで「保存」を押してください`); })
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+    return;
+  }
+  if(e.target.id==="gemTest"){
+    $("gemMsg").innerHTML = `<div class="small muted">聞いています…</div>`;
+    RunGemini.ask([{role:"user", text:"接続の確認です。「つながりました」とだけ日本語で返してください。"}])
+      .then(r=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note ok small">Gemini の回答：${esc(r.text.trim().slice(0,60))}</div>`; })
+      .catch(err=>{ const m = $("gemMsg"); if(m) m.innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; });
+    return;
+  }
+  if(e.target.id==="gemOff"){ RunGemini.clear(); S.gemModels = null; render(); toast("この端末から API キーを消しました"); return; }
   if(e.target.id==="syncNowBtn"){
     toast("同期しています…");
     RunSync.syncNow({manual:true}).then(r=>{ render(); toast(r.ok ? "同期しました" : RunSync.status().error.msg); });

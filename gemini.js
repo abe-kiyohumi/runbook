@@ -1,0 +1,102 @@
+/* Gemini にこのサイトから直接聞く（本人の API キーで Gemini API だけを使う。2026-12-11 本人決定）。
+   キーとモデル名はこの端末の localStorage（runbook.gemini.v1）にだけ保存する。
+   記録データ（runbook.v1）とは別にしてあるので、同期・バックアップ・データの引っ越し・相談文には入らない。
+   送り先は generativelanguage.googleapis.com だけ。ブラウザでは window.RunGemini、node（テスト）では require で使う。 */
+(function(root){
+"use strict";
+const STORE = "runbook.gemini.v1";
+const BASE = "https://generativelanguage.googleapis.com/v1beta";
+const DEFAULT_MODEL = "gemini-2.5-flash";
+
+/* ---------- 端末内の設定 ---------- */
+function load(){ try{ return JSON.parse(root.localStorage.getItem(STORE)) || {}; }catch(e){ return {}; } }
+function save(c){ try{ root.localStorage.setItem(STORE, JSON.stringify(c)); return true; }catch(e){ return false; } }
+const status = () => { const c = load(); return {configured: !!c.key, model: c.model || DEFAULT_MODEL, keyTail: c.key ? c.key.slice(-4) : ""}; };
+function configure(key, model){
+  const c = load();
+  if(key != null){ const k = String(key).trim(); if(k) c.key = k; }
+  if(model) c.model = String(model).trim();
+  if(!c.key) return "API キーを入れてください。";
+  if(!/^[A-Za-z0-9_\-]{20,}$/.test(c.key)) return "API キーの形が違うようです。Google AI Studio で作ったキーをそのまま貼ってください。";
+  return save(c) ? null : "この端末に保存できませんでした。";
+}
+const clear = () => { try{ root.localStorage.removeItem(STORE); }catch(e){} };
+
+/* ---------- 送る内容と、返ってきた内容 ---------- */
+/* history：[{role:"user"|"model", text}]。続けて質問するときは、それまでのやりとりも一緒に送る */
+function buildRequest(history){
+  return {
+    contents: history.map(h=>({role: h.role==="model" ? "model" : "user", parts: [{text: String(h.text||"")}]})),
+    generationConfig: {temperature: 0.4},
+  };
+}
+/* 返ってきた JSON から回答の文字を取り出す。取り出せなければ {error} */
+function parseResponse(j){
+  const c = j && j.candidates && j.candidates[0];
+  const text = c && c.content && (c.content.parts||[]).map(p=>p.text||"").join("");
+  if(text) return {text, cut: c.finishReason === "MAX_TOKENS"};
+  if(j && j.promptFeedback && j.promptFeedback.blockReason) return {error: "Gemini が、この内容には答えられないと返しました。相談の内容や期間を変えて試してください。"};
+  if(c && c.finishReason === "SAFETY") return {error: "Gemini が安全のため回答を止めました。相談の内容を変えて試してください。"};
+  return {error: "Gemini から回答が返ってきませんでした。少し待ってからもう一度試してください。"};
+}
+/* うまくいかなかったときの説明（HTTP の状態と、返ってきたエラーの内容から） */
+function errorMessage(status, body){
+  const msg = String((body && body.error && (body.error.message || body.error.status)) || "");
+  if(status === 400 && /api key|API_KEY/i.test(msg)) return "API キーが正しくないようです。設定で入れ直してください。";
+  if(status === 400) return "Gemini が受け付けない内容でした。相談の期間を短くして試してください。";
+  if(status === 401 || status === 403) return "この API キーでは使えませんでした。キーが有効か、Google AI Studio で確かめてください。";
+  if(status === 404) return "選んだモデルが見つかりませんでした。設定で「使えるモデルを読み込む」を押して選び直してください。";
+  if(status === 429) return "使える回数・量の上限に達しました（無料の枠には1分・1日あたりの上限があります）。しばらく待ってから試してください。";
+  if(status >= 500) return "Gemini 側が混み合っているか、一時的に使えません。少し待ってからもう一度試してください。";
+  return `うまくいきませんでした（${status}）。少し待ってからもう一度試してください。`;
+}
+/* モデルの一覧から、文章を作れるものを、速くて無料枠で使いやすい順（flash を先）に並べる */
+function pickModels(list){
+  const ms = ((list && list.models) || []).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent"))
+    .map(m=>String(m.name||"").replace(/^models\//,"")).filter(n=>/^gemini-/.test(n) && !/embedding|aqa|tts|image|vision|live|audio/i.test(n));
+  const score = n => (/flash/.test(n)?0:1)*10 + (/lite/.test(n)?1:0) + (/preview|exp/.test(n)?3:0);
+  return ms.sort((a,b)=>score(a)-score(b) || b.localeCompare(a));
+}
+
+/* ---------- 送る ---------- */
+async function call(path, opts){
+  const c = load();
+  if(!c.key) throw new Error("設定で Gemini の API キーを入れてください。");
+  let res;
+  try{ res = await root.fetch(`${BASE}/${path}`, {...opts, headers: {"x-goog-api-key": c.key, ...(opts && opts.body ? {"Content-Type":"application/json"} : {})}}); }
+  catch(e){ if(e && e.name === "AbortError") throw e; throw new Error("通信できませんでした。電波のよいところで試してください。"); }
+  let body = null; try{ body = await res.json(); }catch(e){}
+  if(!res.ok) throw new Error(errorMessage(res.status, body));
+  return body;
+}
+/* history を送って回答の文字を返す */
+async function ask(history, signal){
+  const j = await call(`models/${encodeURIComponent(status().model)}:generateContent`, {method:"POST", body: JSON.stringify(buildRequest(history)), signal});
+  const r = parseResponse(j);
+  if(r.error) throw new Error(r.error);
+  return r;
+}
+async function listModels(){ return pickModels(await call("models?pageSize=200", {method:"GET"})); }
+
+/* ---------- 回答の表示（太字・見出し・箇条書き・コードブロックだけを読みやすくする。ほかは文字のまま） ---------- */
+const escH = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function answerHtml(text){
+  const out = []; let code = null;
+  const inline = s => escH(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  for(const line of String(text||"").replace(/\r\n?/g,"\n").split("\n")){
+    if(/^\s*```/.test(line)){ if(code){ out.push(`<pre class="ai-code">${escH(code.join("\n"))}</pre>`); code = null; } else code = []; continue; }
+    if(code){ code.push(line); continue; }
+    let m;
+    if((m = line.match(/^\s*#{1,6}\s+(.*)$/))) out.push(`<div class="ai-h">${inline(m[1])}</div>`);
+    else if((m = line.match(/^\s*[-*・]\s+(.*)$/))) out.push(`<div class="ai-li">・${inline(m[1])}</div>`);
+    else if(!line.trim()) out.push(`<div class="ai-sp"></div>`);
+    else out.push(`<div>${inline(line)}</div>`);
+  }
+  if(code) out.push(`<pre class="ai-code">${escH(code.join("\n"))}</pre>`);
+  return out.join("");
+}
+
+const api = {STORE, DEFAULT_MODEL, status, configure, clear, buildRequest, parseResponse, errorMessage, pickModels, ask, listModels, answerHtml};
+if(typeof module !== "undefined" && module.exports) module.exports = api;
+else root.RunGemini = api;
+})(typeof window !== "undefined" ? window : globalThis);
