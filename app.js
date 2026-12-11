@@ -372,8 +372,8 @@ function trendsHtml(list){
 /* 体の記録の推移（体のページの記録タブ）：項目を選んで推移を見る。1日ごとの値は水分や食事で上下するので、7日間の平均の線と、4週前との差（傾向）を出す */
 function bodyHtml(){
   const fs = RunBody.fieldsWithData(DB.body);
-  const btns = `<div class="btns"><button class="btn ghost" data-body-day="${logicalToday()}">今日の体の記録を入れる</button><button class="btn ghost" data-goto-bodyimport="1">体重計アプリから取り込む</button></div>`;
-  if(!fs.length) return `<div class="section"><div class="sec-h"><h2>推移</h2></div><div class="card"><div class="small muted">体重・体脂肪率・筋肉量などを記録すると、ここで推移を見られます。体重計アプリ（INSMART Health など）の書き出しファイルや、ヘルスケアの書き出しから取り込めます。手で入れることもできます。</div>${btns}</div></div>`;
+  const btns = `<button class="btn ghost sm" data-goto-bodyimport="1">書き出しファイル・ヘルスケアから取り込む（設定）</button>`;
+  if(!fs.length) return `<div class="section"><div class="sec-h"><h2>推移</h2></div><div class="card"><div class="small muted">体重・体脂肪率・筋肉量などを記録すると、ここで推移を見られます。上の「体の記録を追加」から入れてください。</div>${btns}</div></div>`;
   const field = fs.find(f=>f.key===UI.bodyField) || fs[0], today = logicalToday();
   const per = periodOf("body"), inP = p => p.date>=per.from && p.date<=per.to;
   const all = RunBody.series(DB.body, field.key);
@@ -401,6 +401,8 @@ function bodyHtml(){
     ${btns}</div></div>`;
 }
 /* ---------- 体のページ ---------- */
+/* 「データの比較」画面の画像から記録するボタン（体のページのあちこちから使う）。押すと画像を選び、読み取って確認画面へ */
+const shotBtn = (cls, text) => `<label class="btn ${cls||"ghost"}" style="text-align:center">${text||"比較画面の画像から記録する"}<input type="file" class="bodyShotIn" accept="image/*" multiple hidden></label>`;
 const hasBody = k => !!DB.body[k] && RunBody.bits(DB.body[k]).length > 0;
 // カレンダー：測った日に体重（なければ体脂肪率）を出す
 function renderBodyCal(){
@@ -435,7 +437,7 @@ function renderBodyDay(k){
     : `<button class="empty" data-body-day="${k}">この日の体の記録はありません。タップして入れる</button>${rows.length?`<div class="small muted num">${rows.map(([a,v])=>`${esc(a)} ${esc(v)}`).join(" ・ ")}</div>`:""}`;
   const runs = runsOn(k);
   const runTxt = runs.length ? `<div class="small muted num">この日のラン：${runs.map(([,r])=>`${r.distanceKm!=null?r1(r.distanceKm)+"km":"—"}`).join("・")}</div>` : "";
-  return `<div class="section"><div class="sec-h"><h2>${mdw(k)}</h2><span class="sub num">${wk.weight?`この週の体重 平均${r1(wk.weight.avg)}kg`:"この週の体重の記録なし"}</span></div>${main}${runTxt}</div>`;
+  return `<div class="section"><div class="sec-h"><h2>${mdw(k)}</h2><span class="sub num">${wk.weight?`この週の体重 平均${r1(wk.weight.avg)}kg`:"この週の体重の記録なし"}</span></div>${main}${runTxt}<div class="btns">${shotBtn("ghost")}</div></div>`;
 }
 /* 1週間（月〜日）の体の記録の集計。項目ごとに平均・最小・最大・測定日数 */
 const WEEK_FIELDS = ["weight","bodyFat","muscleKg","fatKg","skMuscleKg","waterPct","bmr"];
@@ -497,7 +499,10 @@ function renderBodyLog(){
     if(!folded) ks.forEach(k=>{ list += `<button class="runitem" data-body-day="${k}"><div class="dt"><b class="num">${DB.body[k].weight!=null?r1(DB.body[k].weight):"—"}</b><span class="small muted">kg</span></div><div class="mid"><div class="num" style="font-weight:700">${mdw(k)}${DB.body[k].weighedAt?` <span class="small muted">${esc(DB.body[k].weighedAt)}</span>`:""}</div><div class="small muted num">${RunBody.bits(DB.body[k]).filter(t=>!t.startsWith("体重 ")).slice(0,4).map(esc).join(" ・ ")}</div></div></button>`; });
   }
   if(!days.length) list = `<div class="empty">まだ体の記録がありません。右下の＋から入れるか、設定の「体重計アプリから取り込む」でスクショやファイルから取り込めます。</div>`;
-  return storeNote()+head+periodCard("body", "体の記録")+bodyHtml()+`<div class="section">${list}</div>`;
+  const add = `<div class="section"><div class="card"><b>体の記録を追加</b>
+    <div class="small muted">INSMART Health の「データの比較」画面（2回分の測定が左右に並ぶ一覧）の画像を選ぶと、全項目を読み取ります。測定ごとに、記録するかどうかを選べます。</div>
+    <div class="btns">${shotBtn("primary")}<button class="btn ghost" data-body-day="${logicalToday()}">手で入れる</button></div></div></div>`;
+  return storeNote()+head+add+periodCard("body", "体の記録")+bodyHtml()+`<div class="section">${list}</div>`;
 }
 /* 体の記録をAIに相談する文章。食事制限・減量を勧めない、数週間の傾向で見る、を守ってもらう */
 const BODY_PURPOSES = [["review","体の変化の振り返り"],["run","ランニングとの関係"],["next","これからの過ごし方の目安"]];
@@ -540,6 +545,8 @@ function openBody(k0){
   const hasMore = more.some(f=>cur[f.key]!=null) || RunBody.TEXT_FIELDS.some(f=>cur[f.key]);
   const tinp = f => `<div class="field"><label for="bf_${f.key}">${esc(f.label)}</label><input id="bf_${f.key}" value="${esc(cur[f.key]||"")}" placeholder="—"></div>`;
   openSheet(`<h3>体の記録</h3>
+    <div class="card"><div class="small muted">体重計アプリの「データの比較」画面の画像があれば、読み取って全項目を入れられます（日付は画像から読みます）。</div>${shotBtn("primary", "比較画面の画像から読み取る")}</div>
+    <div class="flabel">手で入れる</div>
     <div class="field"><label for="bfDate">日付</label><input type="date" id="bfDate" value="${k0}"></div>
     <div class="grid2">${main.map(inp).join("")}</div>
     <details${hasMore?" open":""}><summary class="small">ほかの項目（BMI・体水分率・骨量・内臓脂肪・基礎代謝など）</summary><div class="grid2">${more.map(inp).join("")}${RunBody.TEXT_FIELDS.map(tinp).join("")}</div></details>
@@ -1795,6 +1802,7 @@ document.addEventListener("click", e=>{
 document.addEventListener("change", e=>{
   if(e.target.dataset && (e.target.dataset.pfrom || e.target.dataset.pto)){ const pref = e.target.dataset.pfrom || e.target.dataset.pto; if(e.target.value){ UI[pref+(e.target.dataset.pfrom?"From":"To")] = e.target.value; saveUI(); render(); } return; }
   if(e.target.id==="bodyField"){ UI.bodyField = e.target.value; saveUI(); render(); return; }
+  if(e.target.classList && e.target.classList.contains("bodyShotIn") && e.target.files.length){ const fs = [...e.target.files]; e.target.value = ""; bodyShotImport(fs); return; }
   if(e.target.id==="biShot" && e.target.files.length){ const fs = [...e.target.files]; e.target.value = ""; bodyShotImport(fs); return; }
   if(e.target.id==="biFile" && e.target.files[0]){ const f = e.target.files[0]; e.target.value = ""; bodyImport(f); return; }
   if(e.target.id==="logSort"){ UI.logSort = e.target.value; saveUI(); render(); return; }
