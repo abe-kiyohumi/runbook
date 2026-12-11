@@ -1,6 +1,25 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
 const APP_VERSION = "2.19";
+/* 更新の内容（新しい順）。バージョンを上げたら、ここにも本人向けのやさしい言葉で足す。
+   画面上部のバージョン（v2.19 など）を押すと出る */
+const CHANGELOG = [
+  ["2.19", "2026-12-11", ["Gemini の API キーが「形が違う」と断られて保存できない問題を直しました", "体のページから、体重計アプリの「データの比較」画面の画像で記録を追加できるようにしました（体の記録タブ・体のカレンダー・右下の＋）", "バージョンを押すと、このように更新の内容を見られるようにしました"]],
+  ["2.18", "2026-12-11", ["画面上部で「ランニング」と「体」のページを切り替えられるようにしました。それぞれにカレンダー・週のまとめ・記録があります", "記録タブで期間（1か月・3か月・1年・全期間・期間を指定）を選び、その期間をAIに相談できるようにしました", "自分の API キーを入れると、アプリを移らずにこのサイトの中で Gemini に相談し、続けて質問できるようにしました"]],
+  ["2.17", "2026-12-11", ["体重・体組成を記録できるようにしました（体重計アプリの書き出しファイル・比較画面のスクショ・手入力）", "体の記録の推移を、7日間の平均の線と4週前との差で見られるようにしました"]],
+  ["2.16", "2026-12-11", ["AIの回答の予定の案を、直してからカレンダーに入れられるようにしました", "AIの成長メモを、表と図で残せるようにしました"]],
+  ["2.15", "2026-12-11", ["AIへの相談で、対象（1回・1週間・期間・選んだ記録）と目的を選べるようにしました", "ChatGPT／Gemini を開いて相談できるようにしました"]],
+  ["2.14", "2026-12-11", ["同期・プロフィール・ヘルスケアの取り込み・バックアップを「設定」タブにまとめました"]],
+  ["2.13", "2026-12-11", ["カレンダーを左右にスワイプして月を移せるようにしました"]],
+  ["2.12", "2026-12-11", ["記録の見える化：六角形グラフ・推移・比較・並べ替えを追加しました"]],
+  ["2.11", "2026-12-11", ["スクショの読み取りの改善（開始時刻・km毎のバー）"]],
+  ["2.10", "2026-12-11", ["スクショの読み取りの改善（km毎のバー・端数の区間）"]],
+  ["2.9", "2026-12-11", ["スクショの読み取りの改善（km毎ペースの抜けを小計で補う）"]],
+  ["2.8", "2026-12-11", ["スクショの読み取りの改善（灰色の文字・距離・メーター・ストライド）"]],
+  ["2.7", "2026-12-11", ["縦長のスクショを読めるようにし、記録する項目を増やしました"]],
+  ["2.6", "2026-12-11", ["週のまとめを今週と先週だけにして開閉できるように・上に戻るボタン・バージョン表示"]],
+  ["2.5", "2026-12-11", ["ほかの端末との同期（GitHub の非公開の保存先）を追加しました"]],
+];
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -149,11 +168,21 @@ function syncCard(){
     <div class="btns"><button class="btn primary" id="syncSave">${s.configured?"設定を保存して同期":"保存して同期を始める"}</button>${s.configured?`<button class="btn ghost" id="syncNowBtn">今すぐ同期</button>`:""}</div>
     ${s.configured?`<button class="btn ghost" id="syncOff">この端末で同期をやめる</button>`:""}</div></div>`;
 }
+/* 更新の内容を見る。開いたら、このバージョンは見たことにする（バージョンの横の印を消す） */
+function openChanges(){
+  UI.seenVer = APP_VERSION; saveUI(); render();
+  const item = ([v, d, list], open) => `<details class="card"${open?" open":""}><summary><b class="num">v${esc(v)}</b>${v===APP_VERSION?`<span class="pill" style="margin-left:6px">今のバージョン</span>`:""}<span class="small muted num" style="margin-left:6px">${esc(d.replace(/-/g,"/"))}</span></summary><ul class="clean-ul">${list.map(t=>`<li>${esc(t)}</li>`).join("")}</ul></details>`;
+  openSheet(`<div class="row between"><h3>更新の内容</h3><button class="btn ghost sm" data-close-sheet="1">閉じる</button></div>
+    ${CHANGELOG.map((c,i)=>item(c, i<2)).join("")}
+    <div class="small muted">新しいバージョンにならないときは、画面を下に引っぱって更新してください。</div>`);
+}
 function render(){
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected", b.dataset.tab===S.tab));
   $("dowRow").hidden = S.tab!=="cal";
   $("prev").hidden = $("next").hidden = $("todayBtn").hidden = $("verLabel").hidden = S.tab!=="cal";
   $("verLabel").textContent = `v${APP_VERSION}`;
+  $("verLabel").classList.toggle("new", UI.seenVer !== APP_VERSION); // まだ更新の内容を見ていない
+  $("verLabel").setAttribute("aria-label", `バージョン ${APP_VERSION}。押すと更新の内容を見られます`);
   $("fab").hidden = !!S.cmp || S.tab==="set"; // 比べる記録を選んでいる間と設定タブでは隠す
   $("fab").setAttribute("aria-label", isBody() ? "体の記録を入れる" : "ランを記録");
   $("pageSw").hidden = S.tab==="set"; // 設定は2つのページで共通
@@ -305,7 +334,7 @@ function renderSettings(){
     <div class="field"><label for="moveTxt">コピーしたデータを貼り付け</label><textarea id="moveTxt" rows="3" placeholder="ここに貼り付け"></textarea></div>
     <button class="btn ghost" id="moveIn">貼り付けて取り込む</button>
     <div class="small muted">${standalone ? "今はホーム画面のアプリで開いています。" : "今はSafariで開いています。"}記録 ${Object.keys(DB.runs).length}件・予定 ${Object.keys(DB.plans).length}件</div></div></div>`;
-  return storeNote() + backup + `<div class="section small muted" style="text-align:center">ランニング手帳 v${APP_VERSION}</div>`;
+  return storeNote() + backup + `<div class="section" style="text-align:center"><button class="btn ghost sm" data-changes="1">ランニング手帳 v${APP_VERSION}・更新の内容を見る</button></div>`;
 }
 function logListHtml(list){
   let out = "";
@@ -1762,9 +1791,10 @@ document.addEventListener("click", e=>{
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
-  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-answer-paste],[data-insight-del],[data-body-day],[data-goto-bodyimport],[data-period],[data-consult-period],[data-consult-bweek],[data-old-bweeks],[data-page],.tab");
+  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-answer-paste],[data-insight-del],[data-body-day],[data-goto-bodyimport],[data-period],[data-consult-period],[data-consult-bweek],[data-old-bweeks],[data-page],[data-changes],.tab");
   if(!t) return;
   if(t.dataset.bodyDay){ openBody(t.dataset.bodyDay); return; }
+  if(t.dataset.changes){ openChanges(); return; }
   if(t.dataset.page){ S.page = t.dataset.page==="body" ? "body" : "run"; UI.page = S.page; saveUI(); S.cmp = null; render(); window.scrollTo(0,0); return; }
   if(t.dataset.period){ const [pref, mode] = t.dataset.period.split(":"); UI[pref+"Period"] = mode; saveUI(); render(); return; }
   if(t.dataset.consultPeriod){ const pref = t.dataset.consultPeriod, p = periodOf(pref); openConsult(pref==="body" ? {kind:"body", scope:"period", from:p.from, to:p.to, purpose:"review"} : {scope:"period", from:p.from, to:p.to, purpose:"growth"}); return; }
@@ -1824,6 +1854,7 @@ function goMonth(dir, slide){
   if(slide && cal && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)){ cal.classList.add(dir>0?"slide-next":"slide-prev"); }
 }
 $("prev").onclick = ()=>goMonth(-1);
+$("verLabel").onclick = openChanges;
 $("next").onclick = ()=>goMonth(1);
 /* カレンダーを左右にスワイプして月を移す（月のマス目の上から始めたときだけ。縦のスクロールとは、横の動きが縦の1.5倍以上あるかで見分ける） */
 {
