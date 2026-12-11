@@ -1,6 +1,6 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.16";
+const APP_VERSION = "2.17";
 
 /* ---------- constants ---------- */
 const TYPES = {
@@ -157,7 +157,7 @@ function render(){
   if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = renderCal(); }
   else if(S.tab==="weeks"){ $("monthLabel").textContent = "週のまとめ"; main.innerHTML = renderWeeks(); }
   else if(S.tab==="set"){ $("monthLabel").textContent = "設定"; main.innerHTML = renderSettings(); }
-  else { $("monthLabel").textContent = "ランの記録"; main.innerHTML = renderLog(); }
+  else { $("monthLabel").textContent = "記録"; main.innerHTML = renderLog(); }
   updateSyncBar();
 }
 const storeNote = () => storageOK ? "" : `<div class="note bad" style="margin-top:12px">この端末に保存できませんでした。プライベートブラウズを切るか、空き容量を確認してください。</div>`;
@@ -216,17 +216,19 @@ function renderDay(k){
 }
 function bodyBits(b){
   if(!b) return [];
-  return [b.weight!=null?`体重 ${b.weight}kg`:"", b.bodyFat!=null?`体脂肪 ${b.bodyFat}%`:"", b.restingHr!=null?`安静時心拍 ${b.restingHr}`:"", b.sleepMin?`睡眠 ${fmtSleep(b.sleepMin)}`:""].filter(Boolean);
+  return [...RunBody.bits(b), b.restingHr!=null?`安静時心拍 ${b.restingHr}`:"", b.sleepMin?`睡眠 ${fmtSleep(b.sleepMin)}`:""].filter(Boolean);
 }
 const fmtSleep = m => `${Math.floor(m/60)}時間${pad(Math.round(m%60))}分`;
+// カレンダーの日の欄：体の記録を押すと入力・修正できる。記録がない日は小さな入口だけ
 function bodyLine(k){
   const bits = bodyBits(DB.body[k]);
-  return bits.length ? `<div class="small muted num" style="margin-top:6px">${bits.join(" ・ ")}</div>` : "";
+  return bits.length ? `<button class="bodyline small muted num" data-body-day="${k}">${bits.join(" ・ ")}</button>`
+    : `<button class="bodyline small muted" data-body-day="${k}">＋体重・体組成を入れる</button>`;
 }
 function bodyWeek(mon){
   const days = [...Array(7)].map((_,i)=>DB.body[addDays(mon,i)]).filter(Boolean);
   const avg = f => { const v = days.map(d=>d[f]).filter(x=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; };
-  return {n:days.length, weight:avg("weight"), restingHr:avg("restingHr"), sleepMin:avg("sleepMin"), shortSleep:days.filter(d=>d.sleepMin && d.sleepMin<360).length};
+  return {n:days.length, weight:avg("weight"), bodyFat:avg("bodyFat"), restingHr:avg("restingHr"), sleepMin:avg("sleepMin"), shortSleep:days.filter(d=>d.sleepMin && d.sleepMin<360).length};
 }
 
 function runCard(id,r){
@@ -255,7 +257,7 @@ function renderLog(){
     <div class="stat"><b class="num">${list.length}</b><span>回</span></div>
     <div class="stat"><b class="num">${r1(km28)}</b><span>直近4週 km</span></div>
     <div class="stat"><b class="num">${r1(total)}</b><span>累計 km</span></div></div></div>`;
-  return storeNote()+head+(list.length>=2?trendsHtml(list):"")+insightsHtml()+logListHtml(list);
+  return storeNote()+head+(list.length>=2?trendsHtml(list):"")+bodyHtml()+insightsHtml()+logListHtml(list);
 }
 /* 設定タブ：記録そのもの以外（同期・相談用プロフィール・ヘルスケアの取り込み・バックアップ・データの引っ越し） */
 function renderSettings(){
@@ -268,7 +270,13 @@ function renderSettings(){
     <div class="field"><label for="hkSince">取り込む期間</label><select id="hkSince"><option value="30">直近30日</option><option value="90" selected>直近90日</option><option value="365">直近1年</option><option value="0">すべて（時間がかかります）</option></select></div>
     <label class="btn ghost" for="hkFile" style="text-align:center">ファイルを選んで取り込む<input type="file" id="hkFile" accept=".zip,.xml,application/zip,application/xml,text/xml" hidden></label>
     ${DB.healthImportedAt?`<div class="small muted">前回の取り込み：${esc(DB.healthImportedAt)}</div>`:""}</div></div>`;
-  const backup = (window.RunSync ? syncCard() : "") + prof + hk + `<div class="section"><div class="card"><b>バックアップ</b>
+  const bi = `<div class="section" id="bodyImportSec"><div class="card"><b>体重計アプリから取り込む（INSMART Health など）</b>
+    <div class="small muted">体重計アプリの書き出し機能で作ったファイル（CSV・テキスト・Excel）を選ぶと、体重・体脂肪率・筋肉量・体水分率・骨量・内臓脂肪・基礎代謝などを日ごとに取り込みます。取り込む前に内容を確認できます。ファイルはこのスマホの中だけで読み、どこにも送りません。</div>
+    <div class="small muted">体重と体脂肪率だけなら、上の「ヘルスケアから取り込む」でも入ります。</div>
+    <label class="btn ghost" for="biShot" style="text-align:center">「データの比較」画面のスクショから読み取る<input type="file" id="biShot" accept="image/*" multiple hidden></label>
+    <div class="small muted">INSMART Health の「データの比較」画面（2回分の測定が左右に並ぶ一覧）のスクショを選ぶと、全項目を読み取ります。何枚でも選べます。読み取ったあと、測定ごとに記録するかどうかを選べます。</div>
+    <label class="btn ghost" for="biFile" style="text-align:center">書き出しファイルを選んで取り込む<input type="file" id="biFile" accept=".csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label></div></div>`;
+  const backup = (window.RunSync ? syncCard() : "") + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
     <div class="small muted">${window.RunSync && RunSync.status().configured ? "データはこの端末と GitHub（非公開）に保存されています。" : "データはこのスマホの中だけに保存されています。"}機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
     <div class="btns"><button class="btn ghost" id="exportBtn">データを書き出す</button><label class="btn ghost" for="importFile" style="text-align:center">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div></div></div>
     <div class="section"><div class="card"><b>データの引っ越し（Safari ⇄ ホーム画面のアプリ）</b>
@@ -321,6 +329,196 @@ function trendsHtml(list){
     <div class="small muted">点を押すと、その日の値が出ます。心拍は気温や体調でも上下します。</div>
     <button class="btn ghost" data-consult-log="${days}">この推移をAIに相談する</button>
     ${es.length?`<details><summary class="small">数値で見る</summary><table class="viz-table"><tr><th>日付</th><th class="num">km</th><th class="num">ペース</th><th class="num">平均心拍</th></tr>${rows}</table></details>`:""}</div></div>`;
+}
+/* 体の記録（記録タブ）：項目を選んで推移を見る。1日ごとの値は水分や食事で上下するので、7日間の平均の線と、4週前との差（傾向）を出す */
+const BODY_PERIODS = [[30,"1か月"],[90,"3か月"],[365,"1年"],[0,"全期間"]];
+function bodyHtml(){
+  const fs = RunBody.fieldsWithData(DB.body);
+  const btns = `<div class="btns"><button class="btn ghost" data-body-day="${logicalToday()}">今日の体の記録を入れる</button><button class="btn ghost" data-goto-bodyimport="1">体重計アプリから取り込む</button></div>`;
+  if(!fs.length) return `<div class="section"><div class="sec-h"><h2>体の記録</h2></div><div class="card"><div class="small muted">体重・体脂肪率・筋肉量などを記録すると、ここで推移を見られます。体重計アプリ（INSMART Health など）の書き出しファイルや、ヘルスケアの書き出しから取り込めます。手で入れることもできます。</div>${btns}</div></div>`;
+  const field = fs.find(f=>f.key===UI.bodyField) || fs[0], days = UI.bodyDays ?? 90, today = logicalToday();
+  const from = days ? addDays(today, -(days-1)) : null;
+  const all = RunBody.series(DB.body, field.key);
+  const pts = all.filter(p=>!from || p.date>=from);
+  // 7日間の平均は、期間の始まりより前の記録も使って計算してから期間で切る
+  const avg = RunBody.rolling(all, 7).filter(p=>!from || p.date>=from);
+  const fmt = v => RunBody.fmtVal(field.key, v);
+  const tr = RunBody.trend(DB.body, field.key, today, 4);
+  const sign = v => (v>0?"+":v<0?"−":"±") + RunBody.fmtVal(field.key, Math.abs(v));
+  const trTxt = tr ? `直近7日の平均 <b class="num">${esc(fmt(tr.now))}</b>（4週前の7日間より <b class="num">${esc(sign(tr.diff))}</b>）` : `4週前と比べるには、直近7日と4週前の7日にそれぞれ2回以上の測定が必要です。`;
+  const latestK = Object.keys(DB.body).filter(k=>RunBody.bits(DB.body[k]).length).sort().pop();
+  const latest = latestK ? DB.body[latestK] : null;
+  const rows = latest ? RunBody.FIELDS.filter(f=>latest[f.key]!=null).map(f=>`<tr><td>${esc(f.label)}</td><td class="num">${esc(RunBody.fmtVal(f.key, latest[f.key]))}</td></tr>`).join("") : "";
+  const fchips = `<select id="bodyField" aria-label="見る項目">${fs.map(f=>`<option value="${f.key}"${f.key===field.key?" selected":""}>${esc(f.label)}</option>`).join("")}</select>`;
+  const pchips = BODY_PERIODS.map(([d,l])=>`<button class="btn ${d===days?"primary":"ghost"} sm" data-body-period="${d}" aria-pressed="${d===days}">${l}</button>`).join("");
+  return `<div class="section"><div class="sec-h"><h2>体の記録</h2><span class="sub">${pts.length}日分</span></div>
+    <div class="card">${fchips}<div class="btns seg">${pchips}</div>
+    <div class="flabel">${esc(field.label)}${field.unit?`（${esc(field.unit)}）`:""}</div>
+    ${RunViz.trendSvg(pts, {title:`${field.label}の推移`, fmt:v=>RunBody.fmtVal(field.key, v).replace(field.unit,""), unit:field.unit, avg, avgLabel:"7日間の平均"})}
+    ${pts.length>=2?`<div class="viz-legend"><span><svg width="22" height="12" aria-hidden="true"><circle cx="11" cy="6" r="3.5" fill="var(--s1)" fill-opacity=".45"/></svg>測った日の値</span><span><svg width="22" height="12" aria-hidden="true"><line x1="1" y1="6" x2="21" y2="6" stroke="var(--s2)" stroke-width="2.5"/></svg>7日間の平均</span></div>`:""}
+    <div class="small">${trTxt}</div>
+    <div class="small muted">体重や体組成は、水分や食事で1日のうちにも上下します。1回の値ではなく、数週間の傾向で見てください。体脂肪率などは体重計の推定値です。</div>
+    ${latest?`<details><summary class="small">いちばん新しい記録（${esc(mdw(latestK))}）</summary><table class="viz-table">${rows}</table><button class="btn ghost sm" data-body-day="${latestK}">この日の記録を直す</button></details>`:""}
+    ${btns}</div></div>`;
+}
+/* 体の記録の入力・修正（1日分）。入れた項目だけを保存し、空にした項目は消す。安静時心拍・睡眠はそのまま */
+const BODY_MAIN = ["weight","bodyFat","muscleKg"];
+function openBody(k0){
+  const cur = DB.body[k0] || {};
+  const inp = f => `<div class="field"><label for="bf_${f.key}">${esc(f.label)}${f.unit?`（${esc(f.unit)}）`:""}</label><input id="bf_${f.key}" inputmode="decimal" value="${cur[f.key]!=null?esc(cur[f.key]):""}" placeholder="—"></div>`;
+  const main = RunBody.FIELDS.filter(f=>BODY_MAIN.includes(f.key)), more = RunBody.FIELDS.filter(f=>!BODY_MAIN.includes(f.key));
+  const hasMore = more.some(f=>cur[f.key]!=null) || RunBody.TEXT_FIELDS.some(f=>cur[f.key]);
+  const tinp = f => `<div class="field"><label for="bf_${f.key}">${esc(f.label)}</label><input id="bf_${f.key}" value="${esc(cur[f.key]||"")}" placeholder="—"></div>`;
+  openSheet(`<h3>体の記録</h3>
+    <div class="field"><label for="bfDate">日付</label><input type="date" id="bfDate" value="${k0}"></div>
+    <div class="grid2">${main.map(inp).join("")}</div>
+    <details${hasMore?" open":""}><summary class="small">ほかの項目（BMI・体水分率・骨量・内臓脂肪・基礎代謝など）</summary><div class="grid2">${more.map(inp).join("")}${RunBody.TEXT_FIELDS.map(tinp).join("")}</div></details>
+    <div class="small muted">体重計の画面やアプリの値をそのまま入れてください。空欄の項目は保存しません。</div>
+    <div id="bfErr"></div>
+    <div class="btns"><button class="btn primary" id="bfSave">保存</button><button class="btn ghost" data-close-sheet="1">やめる</button></div>`, ()=>{
+    $("bfSave").onclick = ()=>{
+      const k = $("bfDate").value || k0;
+      const vals = {}, bad = [];
+      for(const f of RunBody.FIELDS){
+        const raw = $("bf_"+f.key).value.trim(); if(raw==="") continue;
+        const v = RunBody.parseNum(raw);
+        if(v==null || v < f.min || v > f.max){ bad.push(`${f.label}（${f.min}〜${f.max}${f.unit}）`); continue; }
+        vals[f.key] = Math.round(v*Math.pow(10,f.dp))/Math.pow(10,f.dp);
+      }
+      for(const f of RunBody.TEXT_FIELDS){ const t = $("bf_"+f.key).value.trim(); if(t) vals[f.key] = t.slice(0, 20); }
+      if(bad.length){ $("bfErr").innerHTML = `<div class="note bad small">入力を確かめてください：${bad.map(esc).join("、")}</div>`; return; }
+      // 日付を変えたときは、元の日の体組成を新しい日へ移す（元の日の安静時心拍・睡眠は残す）
+      const base = k===k0 ? {...cur} : {...(DB.body[k]||{})};
+      for(const f of [...RunBody.FIELDS, ...RunBody.TEXT_FIELDS]) delete base[f.key];
+      const next = {...base, ...vals};
+      if(k!==k0){ const old = {...cur}; for(const f of [...RunBody.FIELDS, ...RunBody.TEXT_FIELDS]) delete old[f.key]; delete old.weighedAt; if(Object.keys(old).some(x=>x!=="mtime")) DB.body[k0] = old; else delete DB.body[k0]; }
+      if(Object.keys(next).some(x=>x!=="mtime")) DB.body[k] = next; else delete DB.body[k];
+      persist(); closeSheet(); render(); toast(storageOK ? "体の記録を保存しました" : "この端末に保存できませんでした");
+    };
+  });
+}
+/* 体重計アプリ（INSMART Health など）の書き出しファイルを読む。CSV・テキスト・Excel（.xlsx）。ファイルはこの端末の中だけで読む */
+async function readBodyFile(file){
+  const head = new Uint8Array(await file.slice(0,4).arrayBuffer());
+  if(head[0]===0x50 && head[1]===0x4b){
+    await HealthImport.loadFflate();
+    return RunBody.xlsxRows(fflate.unzipSync(new Uint8Array(await file.arrayBuffer())));
+  }
+  if(head[0]===0xd0 && head[1]===0xcf) throw new Error("xls");
+  const buf = await file.arrayBuffer();
+  // 文字コード：まず UTF-8。文字化けしたら Shift_JIS、だめなら GBK（中国語）で読み直す
+  let text = new TextDecoder("utf-8").decode(buf);
+  for(const enc of ["shift_jis","gbk"]){ if(!text.includes("\uFFFD")) break; try{ text = new TextDecoder(enc).decode(buf); }catch(e){} }
+  return RunBody.parseTable(text);
+}
+async function bodyImport(file){
+  let rows;
+  try{ rows = await readBodyFile(file); }
+  catch(e){
+    const msg = e && e.message==="xls" ? "古い形式のExcelファイル（.xls）は読めません。アプリでCSVかテキストで書き出すか、Excel・Numbersで「.xlsx」か「.csv」に保存し直してください。"
+      : e && e.message==="load" ? "読み込みに必要な部品を取得できませんでした（初回は通信が必要です）。電波のよいところでもう一度試してください。"
+      : "ファイルを読めませんでした。CSV（.csv）・テキスト（.txt）・Excel（.xlsx）のどれかを選んでください。";
+    openSheet(`<h3>体重計アプリから取り込む</h3><div class="note bad">${msg}</div><button class="btn ghost" data-close-sheet="1">閉じる</button>`);
+    return;
+  }
+  const res = RunBody.readRows(rows);
+  if(!res.map){
+    const heads = (rows.find(r=>r.filter(Boolean).length>=2) || rows[0] || []).filter(Boolean).slice(0,15);
+    openSheet(`<h3>体重計アプリから取り込む</h3>
+      <div class="note bad">日付と体重などの列が見つかりませんでした。</div>
+      ${heads.length?`<div class="small">ファイルの先頭の列名：<br><span class="num">${heads.map(esc).join("　/　")}</span></div><div class="small muted">この列名（数値は不要）を開発の相談先に伝えてもらえれば、読めるように直します。</div>`:""}
+      <button class="btn ghost" data-close-sheet="1">閉じる</button>`);
+    return;
+  }
+  const plan = RunBody.planImport(res, DB.body);
+  const head = rows[res.map.row];
+  const mapRows = [[head[res.map.date] + (res.map.time>=0?` ＋ ${head[res.map.time]}`:""), "日付"], ...Object.entries(res.map.cols).map(([k,c])=>[head[c.i], RunBody.BY_KEY[k].label + (c.scale!==1?"（kgに直す）":"")])];
+  const recent = Object.keys(res.days).sort().slice(-3).reverse();
+  const nothing = !plan.add.length && !plan.change.length;
+  openSheet(`<h3>取り込む内容の確認</h3>
+    <div class="small muted num">${res.from?`${esc(res.from.replace(/-/g,"/"))} 〜 ${esc(res.to.replace(/-/g,"/"))}・`:""}${Object.keys(res.days).length}日分（${res.rows}回の測定）を読みました。同じ日に何回も測ったときは、その日いちばん早い測定を使います。</div>
+    <div><div class="flabel">読んだ列</div><table class="viz-table">${mapRows.map(([a,b])=>`<tr><td>${esc(a)}</td><td>→ ${esc(b)}</td></tr>`).join("")}</table></div>
+    ${recent.length?`<div><div class="flabel">新しい日の例</div>${recent.map(k=>`<div class="prop"><b class="num">${mdw(k)}</b><div class="num">${RunBody.bits(res.days[k]).map(esc).join(" ・ ")}</div></div>`).join("")}</div>`:""}
+    ${nothing?`<div class="note ok">新しく取り込む記録はありませんでした（${plan.same}日分は取り込み済みです）。</div>`
+      :`<div class="note ok small">新しく入れる日：${plan.add.length}日${plan.change.length?`／値が変わる日：${plan.change.length}日（ファイルの値で上書きします）`:""}</div>`}
+    ${res.outOfRange||res.skipped?`<div class="small muted">${res.outOfRange?`ありえない値（読み違いの可能性）${res.outOfRange}個は入れません。`:""}${res.skipped?`日付や値が読めない行が${res.skipped}行ありました。`:""}</div>`:""}
+    <div class="small muted">安静時心拍・睡眠など、ファイルにない項目はそのまま残します。</div>
+    <div class="btns">${nothing?"":`<button class="btn primary" id="biApply">取り込む</button>`}<button class="btn ghost" data-close-sheet="1">${nothing?"閉じる":"やめる"}</button></div>`, ()=>{
+    const ap = $("biApply");
+    if(ap) ap.onclick = ()=>{
+      RunBody.applyImport(res, DB.body); persist(); closeSheet(); render();
+      toast(storageOK ? `体の記録を取り込みました（新しく${plan.add.length}日・更新${plan.change.length}日）` : "この端末に保存できませんでした");
+    };
+  });
+}
+/* 体重計アプリの「データの比較」画面のスクショを読み取る。読み取りは端末の中だけ（画像はどこにも送らず、保存もしない） */
+async function bodyShotImport(files){
+  openSheet(`<h3>スクショを読み取る</h3><div class="banner"><span class="spin"></span><span id="bsTxt">読み取りの準備をしています…</span></div>
+    <div class="small muted">1枚あたり10〜30秒ほどかかります。画面を閉じずに待ってください。</div>`);
+  const recs = [], texts = [];
+  let worker = null;
+  try{
+    await RunOcr.loadTesseract();
+    worker = await Tesseract.createWorker(["jpn","eng"], 1);
+    for(let i=0;i<files.length;i++){
+      const t = $("bsTxt"); if(t) t.textContent = `読み取っています（${i+1}/${files.length}枚目）`;
+      const r = await RunBody.readShot(worker, files[i]);
+      recs.push(...r.records); texts.push(r.text);
+    }
+  }catch(e){
+    openSheet(`<h3>スクショを読み取る</h3><div class="note bad">${e && e.message==="load" ? "読み取りに必要な部品を取得できませんでした（初回は通信が必要です）。電波のよいところでもう一度試してください。" : "画像を読み取れませんでした。"}</div><button class="btn ghost" data-close-sheet="1">閉じる</button>`);
+    return;
+  }finally{ if(worker) worker.terminate(); }
+  const list = RunBody.mergeShots(recs).filter(r=>Object.keys(r.vals).length);
+  if(!list.length){
+    openSheet(`<h3>スクショを読み取る</h3><div class="note bad">項目と値を読み取れませんでした。INSMART Health の「データの比較」画面のスクショか確かめてください。</div>
+      <details><summary class="small">読み取った文字</summary><pre class="small" style="white-space:pre-wrap">${esc(texts.join("\n---\n"))}</pre></details>
+      <button class="btn ghost" data-close-sheet="1">閉じる</button>`);
+    return;
+  }
+  openShotReview(list);
+}
+/* 読み取った測定を、測定ごとに確認・修正して、記録するものを選ぶ。列＝測定、行＝項目 */
+function openShotReview(list){
+  const keys = [...RunBody.FIELDS, ...RunBody.TEXT_FIELDS].filter(f=>list.some(r=>r.vals[f.key]!=null));
+  const same = r => { const cur = r.when && DB.body[r.when.date]; return !!cur && Object.entries(r.vals).every(([k,v])=>cur[k]===v); };
+  const head = list.map((r,i)=>{
+    const has = r.when && RunBody.bits(DB.body[r.when.date]||{}).length;
+    return `<th class="shotcol"><label class="row" style="gap:6px;justify-content:center"><input type="checkbox" id="bsUse${i}"${same(r)?"":" checked"}>記録する</label>
+      <input type="date" id="bsDate${i}" value="${r.when?r.when.date:""}" aria-label="${i+1}つ目の測定の日付">
+      <div class="small muted num">${r.when&&r.when.hm?`${esc(r.when.hm)} の測定`:"日時を読めませんでした"}</div>
+      <div class="small ${same(r)?"muted":has?"warn-t":"muted"}">${same(r)?"記録済み（同じ値）":has?"この日の記録を上書き":"新しい日"}</div></th>`;
+  }).join("");
+  const rows = keys.map(f=>`<tr><td>${esc(f.label)}${f.unit?`<small class="muted">（${esc(f.unit)}）</small>`:""}</td>${list.map((r,i)=>`<td><input class="num" id="bs_${i}_${f.key}" ${f.dp!=null?'inputmode="decimal"':""} value="${r.vals[f.key]!=null?esc(r.vals[f.key]):""}" placeholder="—"></td>`).join("")}</tr>`).join("");
+  openSheet(`<h3>読み取った内容の確認</h3>
+    <div class="small muted">${list.length}回分の測定を読み取りました。記録する測定にチェックを入れ、値が画面と違うところは直してください。空欄の項目は記録しません。</div>
+    <div style="overflow-x:auto"><table class="viz-table shot-table"><tr><th></th>${head}</tr>${rows}</table></div>
+    <div class="small muted">朝5時より前の測定は前日の記録になります。同じ日に2回分を記録するときは、早い時刻の測定を使います。標準体重と増減の目安は記録しません。</div>
+    <div id="bsErr"></div>
+    <div class="btns"><button class="btn primary" id="bsSave">チェックした測定を記録する</button><button class="btn ghost" data-close-sheet="1">やめる</button></div>`, ()=>{
+    $("bsSave").onclick = ()=>{
+      const picks = [], bad = [];
+      list.forEach((r,i)=>{
+        if(!$("bsUse"+i).checked) return;
+        const date = $("bsDate"+i).value;
+        if(!date){ bad.push(`${i+1}つ目の測定の日付`); return; }
+        const vals = {};
+        for(const f of keys){
+          const raw = $(`bs_${i}_${f.key}`).value.trim(); if(raw==="") continue;
+          if(f.dp==null){ vals[f.key] = raw.slice(0,20); continue; }
+          const v = RunBody.parseNum(raw);
+          if(v==null || v < f.min || v > f.max){ bad.push(`${mdw(date)}の${f.label}（${f.min}〜${f.max}${f.unit}）`); continue; }
+          vals[f.key] = Math.round(v*Math.pow(10,f.dp))/Math.pow(10,f.dp);
+        }
+        if(Object.keys(vals).length) picks.push({date, hm:(r.when && r.when.date===date) ? r.when.hm : "", vals});
+      });
+      if(bad.length){ $("bsErr").innerHTML = `<div class="note bad small">入力を確かめてください：${bad.map(esc).join("、")}</div>`; return; }
+      if(!picks.length){ $("bsErr").innerHTML = `<div class="note small">記録する測定にチェックを入れてください。</div>`; return; }
+      const days = RunBody.applyRecords(DB.body, picks);
+      persist(); closeSheet(); render();
+      toast(storageOK ? `体の記録を保存しました（${days.map(md).join("・")}）` : "この端末に保存できませんでした");
+    };
+  });
 }
 /* AIの成長メモ（記録タブ）：いちばん新しいメモを表と図で、総合の点の変化をグラフで、前のメモは開いて見る */
 function insightsHtml(){
@@ -411,7 +609,7 @@ function weekCard(mon){
       <div class="stat"><b class="num">${st.avgHr?Math.round(st.avgHr):"—"}</b><span>平均心拍</span></div>
       <div class="stat"><b class="num">${st.avgRpe?r1(st.avgRpe):"—"}</b><span>体感強度 平均</span></div>
       <div class="stat"><b class="num">${st.maxFatigue??"—"}</b><span>疲労度 最大</span></div>
-    </div>${(()=>{ const b = bodyWeek(mon); const bits = [b.weight!=null?`体重 平均${r1(b.weight)}kg`:"", b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}`;
+    </div>${(()=>{ const b = bodyWeek(mon); const bits = [b.weight!=null?`体重 平均${r1(b.weight)}kg`:"", b.bodyFat!=null?`体脂肪率 平均${r1(b.bodyFat)}%`:"", b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}`;
   let body = "";
   if(w){
     body = `${w.declaration?`<div class="decl">${esc(w.declaration)}</div>`:""}
@@ -921,7 +1119,8 @@ function bodyConsultRange(from, to){
   if(!from) return "記録なし";
   const days = daysBetween(from, to).filter(d=>DB.body[d]);
   const avgOf = list => { const f = k => { const v = list.map(b=>b[k]).filter(x=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; };
-    return [f("restingHr")!=null?`安静時心拍 ${Math.round(f("restingHr"))}`:"", f("sleepMin")!=null?`睡眠 ${fmtSleep(f("sleepMin"))}`:"", f("weight")!=null?`体重 ${r1(f("weight"))}kg`:""].filter(Boolean).join("／"); };
+    return [f("restingHr")!=null?`安静時心拍 ${Math.round(f("restingHr"))}`:"", f("sleepMin")!=null?`睡眠 ${fmtSleep(f("sleepMin"))}`:"",
+      ...RunBody.FIELDS.filter(x=>f(x.key)!=null).map(x=>`${x.label} ${RunBody.fmtVal(x.key, f(x.key))}`)].filter(Boolean).join("／"); };
   const before = daysBetween(addDays(from,-28), addDays(from,-1)).map(d=>DB.body[d]).filter(Boolean);
   const lines = days.length <= 14 ? days.map(d=>`${md(d)}（${WD[dow(d)]}） ${bodyBits(DB.body[d]).join("／")}`) : (days.length ? [`この期間の平均（${days.length}日分）：${avgOf(days.map(d=>DB.body[d]))}`] : []);
   if(!lines.length && !before.length) return "記録なし";
@@ -971,7 +1170,7 @@ function buildConsult(o){
   parts.push(`【対象のラン】\n${t.entries.map(([,r])=>runDetail(r)).join("\n\n") || "走っていません"}`);
   if(t.entries.length >= 2 && (o.scope==="multi" || o.purpose==="growth")) parts.push(`【比較（古い順）】\n${compareLines(t.entries)}`);
   if(o.purpose==="growth" || o.scope==="period") parts.push(`【1週ごとの推移（距離・平均ペース・平均心拍）】\n${weeklyTrend(ctxFrom, ctxTo)}`);
-  parts.push(`【体の記録（ヘルスケアから）】\n${bodyConsultRange(t.from, t.to)}`);
+  parts.push(`【体の記録（ヘルスケア・体重計から。体重は1日ごとに水分や食事で上下するので、数週間の傾向で見てください）】\n${bodyConsultRange(t.from, t.to)}`);
   parts.push(`【直近4週の要約（${md(mondayOf(ctxTo))}の週より前）】\n${hist}`);
   if(planDays.length) parts.push(`【${planDays.length===28?"これから4週間":planDays.length===7&&o.purpose==="next"?"これから1週間":"来週"}の今の予定】\n${planList(planDays)}`);
   if(o.scope==="week" && DB.weeks[o.mon]){ const w = DB.weeks[o.mon]; parts.push(`【アプリの自動判定（参考）】\n${w.headline}／${w.proposalReason}`); }
@@ -1318,8 +1517,11 @@ document.addEventListener("click", e=>{
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
-  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-trend],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-consult-log],[data-answer-paste],[data-insight-del],.tab");
+  const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-trend],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-consult-log],[data-answer-paste],[data-insight-del],[data-body-day],[data-body-period],[data-goto-bodyimport],.tab");
   if(!t) return;
+  if(t.dataset.bodyDay){ openBody(t.dataset.bodyDay); return; }
+  if(t.dataset.bodyPeriod!=null){ UI.bodyDays = +t.dataset.bodyPeriod; saveUI(); render(); return; }
+  if(t.dataset.gotoBodyimport){ S.tab = "set"; render(); const el = $("bodyImportSec"); if(el) el.scrollIntoView({block:"start"}); return; }
   if(t.dataset.trend!=null){ UI.trendDays = +t.dataset.trend; saveUI(); render(); return; }
   if(t.dataset.cmpToggle){ S.cmp = S.cmp ? null : []; render(); return; }
   if(t.dataset.cmpGo){ if(S.cmp && S.cmp.length>=2) openCompare(S.cmp); return; }
@@ -1351,6 +1553,9 @@ document.addEventListener("click", e=>{
   if(t.dataset.gotoWeeks){ S.tab="weeks"; render(); window.scrollTo(0,0); return; }
 });
 document.addEventListener("change", e=>{
+  if(e.target.id==="bodyField"){ UI.bodyField = e.target.value; saveUI(); render(); return; }
+  if(e.target.id==="biShot" && e.target.files.length){ const fs = [...e.target.files]; e.target.value = ""; bodyShotImport(fs); return; }
+  if(e.target.id==="biFile" && e.target.files[0]){ const f = e.target.files[0]; e.target.value = ""; bodyImport(f); return; }
   if(e.target.id==="logSort"){ UI.logSort = e.target.value; saveUI(); render(); return; }
   if(e.target.id==="simPct"){ UI.simPct = +e.target.value; saveUI(); openSimilar(e.target.dataset.sim); return; }
   if(e.target.id==="importFile" && e.target.files[0]) importData(e.target.files[0]);

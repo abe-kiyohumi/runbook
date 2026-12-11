@@ -134,3 +134,9 @@ test("ペースの表示：59.5秒以上の端数は次の分に繰り上げる�
   assert.equal(viz.fmtPace(300), `5'00"`);
   assert.equal(viz.fmtPace(null), "—");
 });
+
+test("推移：ならした線（avg）があれば太い線で重ね、目盛りにも含める", () => {
+  const svg = viz.trendSvg([{date: "2026-10-01", y: 60}, {date: "2026-10-08", y: 62}], {avg: [{date: "2026-10-01", y: 60}, {date: "2026-10-08", y: 59}]});
+  assert.match(svg, /stroke="var\(--s2\)" stroke-width="2.5"/);
+  assert.equal((svg.match(/<polyline/g) || []).length, 2);
+});
