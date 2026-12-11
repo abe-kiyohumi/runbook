@@ -30,7 +30,7 @@ test("列名：取り違えやすい列を別の項目にしない", () => {
   assert.equal(B.matchField("体脂肪量(kg)"), "fatKg");      // 体脂肪率ではない
   assert.equal(B.matchField("除脂肪体重"), "leanKg");        // 体重ではない
   assert.equal(B.matchField("目標体重"), null);              // 記録ではない
-  assert.equal(B.matchField("筋肉率(%)"), null);             // 筋肉量（kg）として読まない
+  assert.equal(B.matchField("筋肉率(%)"), "musclePct");      // 筋肉量（kg）として読まない
   assert.equal(B.matchField("メモ"), null);
 });
 test("列名：見出しの行がタイトル行の下にあっても見つける", () => {
@@ -93,7 +93,7 @@ test("取り込み：列名が「斤」「lb」なら kg に直す", () => {
   const r = B.readRows(B.parseTable("日期,体重(斤)\n2026-12-01 08:00,121.0\n"));
   assert.equal(r.days["2026-12-01"].weight, 60.5);
   const r2 = B.readRows(B.parseTable("Date,Weight (lb)\n2026-12-01 08:00,133.4\n"));
-  assert.equal(r2.days["2026-12-01"].weight, 60.5);
+  assert.equal(r2.days["2026-12-01"].weight, 60.51);
 });
 test("下見と取り込み：ほかの項目（安静時心拍・睡眠）は残す", () => {
   const r = B.readRows(B.parseTable(CSV));
@@ -141,4 +141,69 @@ test("表示：単位のない項目（内臓脂肪レベル・BMI）は余分�
   assert.equal(B.fmtVal("visceralFat", 6), "6");
   assert.equal(B.fmtVal("bmi", 20.94), "20.9");
   assert.equal(B.fmtVal("weight", 60), "60.0kg");
+});
+
+/* ---------- 「データの比較」画面のスクショ（語の位置は合成。値はすべて架空） ---------- */
+// 幅800の画像に、項目名（左）と2回分の値（中央・右）が並ぶ表を作る。arrow：増減の矢印を読み違えた語
+function shotWords(rows){
+  const ws = []; let y = 140;
+  for(const [label, a, b, arrow] of rows){
+    let x = 100; for(const part of label.split(" ")){ ws.push({t: part, x0: x, x1: x + part.length*18, y0: y, y1: y + 30}); x += part.length*18 + 4; }
+    if(arrow) ws.push({t: arrow, x0: 330, x1: 345, y0: y, y1: y + 30});
+    if(a != null) ws.push({t: a, x0: 360, x1: 470, y0: y + 4, y1: y + 30});
+    if(b != null) ws.push({t: b, x0: 620, x1: 730, y0: y + 4, y1: y + 30});
+    y += 80;
+  }
+  return ws;
+}
+const HEAD = [{t: "2026-12-05", x0: 345, x1: 480, y0: 26, y1: 45}, {t: "2026-12-03", x0: 610, x1: 745, y0: 26, y1: 45},
+              {t: "06:10:05", x0: 360, x1: 465, y0: 54, y1: 73}, {t: "21:00:40", x0: 625, x1: 730, y0: 54, y1: 73}];
+const ROWS = [
+  ["体重 (kg)", "61.20kg", "60.85kg", "人"], ["BMI", "20.1", "20.0", "A"], ["脂肪 率 (%)", "15.4", "15.6"], ["筋肉 量 (kg)", "49.1kg", "48.9kg", "る"],
+  ["体 水分 率 (%)", "58.2", "58.0"], ["内 勝 脂肪", "5.0", "5.0"],              // 「臓」を読み違えた
+  ["骨 量 (kg)", "2.7kg", "2.7kg"], ["基礎 代謝 (Kcal)", "1502.0", "1498.0", "4"],  // 矢印を「4」と読み違えた
+  ["タン パク 質 (%)", "19.0", "19.1"], ["皮下 脂肪 率 (%)", "131", "13.2"],       // 小数点が消えた
+  ["肥満 レベ ル", "20.1", "20.0"], ["ボディ タイ プ", "標準 タイ プ", "標準 筋肉 型"], ["除 脂肪 体重 (kg)", "51.8kg", "51.4kg"],
+  ["標準 体重 (kg)", "58.0kg", "58.0kg"], ["heEw", "25", "25"],                      // 「体年齢」が読めなかった
+  ["MusRate_name (%)", "80.2", "80.3"], ["骨格 筋 (%)", "52.0", "52.1"], ["ボディ スコ ア", "88", "87"],
+  ["体 脂肪 量 (kg)", "9.4kg", "9.5kg"], ["骨格 筋 量 (kg)", "30.1kg", "30.0kg"], ["健康 評価", "良い", "良い"],
+];
+test("スクショ：見出しの日時を左から順に読み、朝5時区切りで日付を決める", () => {
+  const h = B.shotHeader(HEAD);
+  assert.deepEqual(h.map(x => [x.date, x.hm]), [["2026-12-05", "06:10"], ["2026-12-03", "21:00"]]);
+});
+test("スクショ：項目名の読み違い・矢印・小数点の消えを直して読む", () => {
+  const s = B.parseShot(shotWords(ROWS), 800, B.shotHeader(HEAD));
+  const recs = B.shotRecords(s);
+  assert.equal(recs.length, 2);
+  assert.deepEqual(recs[0].vals, {weight: 61.2, bmi: 20.1, bodyFat: 15.4, muscleKg: 49.1, waterPct: 58.2, visceralFat: 5, boneKg: 2.7, bmr: 1502,
+    proteinPct: 19, subFatPct: 13.1, obesityLevel: 20.1, bodyType: "標準タイプ", leanKg: 51.8, bodyAge: 25, musclePct: 80.2, skMusclePct: 52,
+    bodyScore: 88, fatKg: 9.4, skMuscleKg: 30.1, healthRating: "良い"});
+  assert.equal(recs[1].vals.weight, 60.85);
+  assert.equal(recs[1].vals.bodyType, "標準筋肉型");
+  assert.equal(recs[0].when.date, "2026-12-05");
+  assert.ok(!("standard" in recs[0].vals));            // 標準体重は記録しない
+});
+test("スクショ：見出しの日時が読めなくても、値の列は分けて読む", () => {
+  const s = B.parseShot(shotWords(ROWS), 800, []);
+  assert.deepEqual(s.cols, [null, null]);
+  assert.deepEqual(s.rows.find(r => r.key === "weight").vals, [61.2, 60.85]);
+});
+test("スクショ：何枚かの結果をまとめ、同じ日時は1つにする", () => {
+  const w = d => ({date: d, hm: "07:00", sortKey: `${d} 07:00`});
+  const m = B.mergeShots([{when: w("2026-12-05"), vals: {weight: 61}}, {when: w("2026-12-03"), vals: {weight: 60}},
+                          {when: w("2026-12-05"), vals: {weight: 99, bmi: 20}}]);
+  assert.equal(m.length, 2);
+  assert.deepEqual(m[0].vals, {weight: 61, bmi: 20});   // 先に読めた値を優先し、空欄だけ足す
+});
+test("スクショ：選んだ測定だけを記録し、同じ日は早い時刻を使う。ほかの項目は残す", () => {
+  const body = {"2026-12-05": {restingHr: 50, weight: 62}};
+  const days = B.applyRecords(body, [{date: "2026-12-05", hm: "21:00", vals: {weight: 61.5}}, {date: "2026-12-05", hm: "06:10", vals: {weight: 61.2}},
+                                     {date: "2026-12-03", hm: "", vals: {bodyType: "標準タイプ"}}]);
+  assert.deepEqual(days, ["2026-12-03", "2026-12-05"]);
+  assert.deepEqual(body["2026-12-05"], {restingHr: 50, weight: 61.2, weighedAt: "06:10"});
+  assert.deepEqual(body["2026-12-03"], {bodyType: "標準タイプ"});
+});
+test("表示：文字の項目も1日分の説明に入る", () => {
+  assert.deepEqual(B.bits({weight: 52.95, bodyType: "標準タイプ"}), ["体重 52.95kg", "ボディタイプ 標準タイプ"]);
 });

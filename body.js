@@ -10,7 +10,7 @@ const pad = n => String(n).padStart(2,"0");
    key：保存名、label：画面の名前、unit：単位、min/max：これを外れた値は読み違いとして取り込まない、
    dp：小数の桁、names：書き出しファイルの列名（日本語・英語・中国語。小文字にして部分一致で探す） */
 const FIELDS = [
-  {key:"weight",      label:"体重",        unit:"kg",   min:20,  max:250,  dp:1, names:["体重","weight","body weight","体重(kg)"]},
+  {key:"weight",      label:"体重",        unit:"kg",   min:20,  max:250,  dp:2, names:["体重","weight","body weight","体重(kg)"]},
   {key:"bodyFat",     label:"体脂肪率",    unit:"%",    min:2,   max:70,   dp:1, names:["体脂肪率","体脂肪","body fat","bodyfat","fat rate","fat%","体脂率","脂肪率"]},
   {key:"bmi",         label:"BMI",         unit:"",     min:10,  max:60,   dp:1, names:["bmi"]},
   {key:"fatKg",       label:"体脂肪量",    unit:"kg",   min:1,   max:150,  dp:1, names:["体脂肪量","脂肪量","fat mass","body fat mass","脂肪重量"]},
@@ -24,14 +24,25 @@ const FIELDS = [
   {key:"proteinPct",  label:"タンパク質率", unit:"%",   min:5,   max:40,   dp:1, names:["タンパク質","たんぱく質","蛋白質","protein","蛋白质"]},
   {key:"subFatPct",   label:"皮下脂肪率",  unit:"%",    min:2,   max:60,   dp:1, names:["皮下脂肪","subcutaneous fat","subcutaneous"]},
   {key:"bodyAge",     label:"体内年齢",    unit:"歳",   min:10,  max:100,  dp:0, names:["体内年齢","体年齢","body age","metabolic age","身体年龄"]},
+  {key:"musclePct",   label:"筋肉率",      unit:"%",    min:20,  max:98,   dp:1, names:["筋肉率","musrate","muscle rate","肌肉率"]},
+  {key:"skMuscleKg",  label:"骨格筋量",    unit:"kg",   min:5,   max:100,  dp:1, names:["骨格筋量","skeletal muscle mass","骨骼肌量"]},
+  {key:"obesityLevel",label:"肥満レベル",  unit:"",     min:5,   max:80,   dp:1, names:["肥満レベル","肥満度","obesity","肥胖"]},
+  {key:"bodyScore",   label:"ボディスコア", unit:"点",  min:1,   max:100,  dp:0, names:["ボディスコア","body score","身体得分"]},
 ];
-const BY_KEY = Object.fromEntries(FIELDS.map(f=>[f.key, f]));
+/* 文字の項目（体重計アプリの判定。数値ではないのでグラフにはしない） */
+const TEXT_FIELDS = [
+  {key:"bodyType",     label:"ボディタイプ", names:["ボディタイプ","体型","body type","体型"]},
+  {key:"healthRating", label:"健康評価",     names:["健康評価","health"]},
+];
+const BY_KEY = Object.fromEntries([...FIELDS, ...TEXT_FIELDS].map(f=>[f.key, f]));
 const DATE_NAMES = ["日時","日付","測定日","計測日","date","time","時間","時刻","测量时间","日期"];
 // 長い名前から先に当てる（「体脂肪率」と「皮下脂肪率」、「骨格筋」と「筋肉」などの取り違えを防ぐ）
 const NAME_LIST = FIELDS.flatMap(f=>f.names.map(n=>({n:n.toLowerCase(), key:f.key}))).sort((a,b)=>b.n.length-a.n.length);
 const roundTo = (v, dp) => { const m = Math.pow(10, dp); return Math.round(v*m)/m; };
-// 内臓脂肪レベルと BMI は「6」「20.5」のように、余分な「.0」を付けない
-const fmtVal = (key, v) => { const f = BY_KEY[key]; if(!f || !isNum(v)) return "—"; return `${f.unit ? v.toFixed(f.dp) : String(roundTo(v, f.dp))}${f.unit}`; };
+// 小数は記録された桁まで（52.95kg は 52.95kg、60kg は 60.0kg）。内臓脂肪レベルと BMI は「6」「20.5」のように余分な「.0」を付けない
+const decimals = v => { const m = String(v).match(/\.(\d+)/); return m ? m[1].length : 0; };
+const fmtVal = (key, v) => { const f = BY_KEY[key]; if(!f) return "—"; if(f.dp==null) return v ? String(v) : "—"; if(!isNum(v)) return "—";
+  const x = roundTo(v, f.dp); return `${f.unit ? x.toFixed(Math.min(f.dp, Math.max(f.dp?1:0, decimals(x)))) : String(x)}${f.unit}`; };
 
 /* ---------- 表の読み込み（CSV / TSV / テキスト） ---------- */
 function parseTable(text){
@@ -241,10 +252,185 @@ const fieldsWithData = body => FIELDS.filter(f=>Object.values(body||{}).some(v=>
 /* 1日分の体組成の短い説明（画面・AIへの相談文用） */
 function bits(b){
   if(!b) return [];
-  return FIELDS.filter(f=>isNum(b[f.key])).map(f=>`${f.label} ${fmtVal(f.key, b[f.key])}`);
+  return [...FIELDS.filter(f=>isNum(b[f.key])).map(f=>`${f.label} ${fmtVal(f.key, b[f.key])}`),
+    ...TEXT_FIELDS.filter(f=>b[f.key]).map(f=>`${f.label} ${b[f.key]}`)];
 }
 
-const api = {FIELDS, BY_KEY, parseTable, xlsxRows, mapHeaders, matchField, parseWhen, parseNum, readRows, planImport, applyImport, series, rolling, trend, fieldsWithData, bits, fmtVal};
+/* ---------- 体重計アプリの「データの比較」画面のスクショ（INSMART Health） ----------
+   左に項目名、右に2回分（または1回分）の測定の値が並ぶ表。上の見出しに測定の日時。
+   画面の項目の並び（上から）。key:null は記録しない行（標準体重・増減の目安）。dec：画面に出る小数の桁 */
+const SHOT_ROWS = [
+  ["weight","体重(kg)",2], ["bmi","BMI",1], ["bodyFat","脂肪率(%)",1], ["muscleKg","筋肉量(kg)",1], ["waterPct","体水分率(%)",1],
+  ["visceralFat","内臓脂肪",1], ["boneKg","骨量(kg)",1], ["bmr","基礎代謝(Kcal)",1], ["proteinPct","タンパク質(%)",1], ["subFatPct","皮下脂肪率(%)",1],
+  ["obesityLevel","肥満レベル",1], ["bodyType","ボディタイプ",null], ["leanKg","除脂肪体重(kg)",1], [null,"標準体重(kg)",1], ["bodyAge","体年齢",0],
+  ["musclePct","MusRate_name(%)",1], ["skMusclePct","骨格筋(%)",1], ["bodyScore","ボディスコア",0], ["fatKg","体脂肪量(kg)",1], ["skMuscleKg","骨格筋量(kg)",1],
+  [null,"体脂肪量増減目安(kg)",1], [null,"筋肉量増減目安(kg)",1], [null,"体重増減目安(kg)",1], ["healthRating","健康評価",null],
+].map(([key, label, dec])=>({key, label, dec, c:compactLabel(label)}));
+function compactLabel(t){ return String(t||"").replace(/\s+/g,"").replace(/[（(].*?[)）]/g,"").replace(/_name/i,"").toLowerCase(); }
+// 文字の重なり（読み違いに強いように、1文字ずつの一致で比べる）。0〜1
+function similar(a, b){
+  if(!a || !b) return 0;
+  const bs = [...b]; let hit = 0;
+  for(const ch of a){ const i = bs.indexOf(ch); if(i>=0){ hit++; bs.splice(i,1); } }
+  return 2*hit/([...a].length + [...b].length);
+}
+// 語を行にまとめる（縦の位置が近い語どうし）
+function linesOf(words){
+  const ws = words.filter(w=>w && String(w.t||"").trim()).map(w=>({...w, t:String(w.t).trim(), yc:(w.y0+w.y1)/2, h:Math.max(1,w.y1-w.y0)})).sort((a,b)=>a.yc-b.yc);
+  const out = [];
+  for(const w of ws){
+    const L = out[out.length-1];
+    if(L && Math.abs(w.yc-L.yc) <= Math.max(8, 0.6*Math.min(L.h, w.h))){ L.ws.push(w); L.yc = L.ws.reduce((a,x)=>a+x.yc,0)/L.ws.length; L.h = Math.max(L.h, w.h); }
+    else out.push({ws:[w], yc:w.yc, h:w.h});
+  }
+  out.forEach(L=>L.ws.sort((a,b)=>a.x0-b.x0));
+  return out;
+}
+/* 見出しの日時を読む。words：見出しの部分の語（位置は元の画像の位置に直したもの）。
+   左から順に [{date, hm, sortKey, x:列の中心}] */
+function shotHeader(words){
+  const ds = [], ts = [];
+  for(const w of words||[]){
+    const t = String(w.t||"").replace(/[OoＯ]/g,"0").replace(/[lI|]/g,"1");
+    const d = t.match(/(20\d\d)\D?(\d{1,2})\D?(\d{1,2})/), h = t.match(/(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?/);
+    if(d && !/:/.test(t)) ds.push({w, y:+d[1], m:+d[2], d:+d[3]});
+    else if(h) ts.push({w, h:+h[1], mi:+h[2]});
+  }
+  const cx = w => (w.x0+w.x1)/2;
+  ds.sort((a,b)=>cx(a.w)-cx(b.w));
+  return ds.map(d=>{
+    // 日付の真下にある時刻を組にする
+    const t = ts.filter(t=>Math.abs(cx(t.w)-cx(d.w)) < Math.max(80, (d.w.x1-d.w.x0))).sort((a,b)=>a.w.y0-b.w.y0)[0];
+    const when = parseWhen(`${d.y}-${pad(d.m)}-${pad(d.d)}${t?` ${pad(t.h)}:${pad(t.mi)}`:""}`);
+    return when ? {...when, x:cx(d.w)} : null;
+  }).filter(Boolean);
+}
+/* 表の部分を読む。words：画面全体の語、W：画像の幅、header：shotHeader の結果（読めなければ []）。
+   結果：{cols:[{date, hm, sortKey}|null, ...], rows:[{key, label, vals:[値, ...], raw:[読んだ文字, ...]}]} */
+function parseShot(words, W, header){
+  const lines = linesOf(words);
+  // 項目名の列の右端。見出しの日付があれば、いちばん左の日付の列と項目名の間
+  const centers0 = (header||[]).map(h=>h.x);
+  const labelEdge = centers0.length ? Math.min(W*0.42, centers0[0] - W*0.12) : W*0.36;
+  // 値の列の中心：見出しから。なければ、数字の語の位置を2つに分ける
+  let centers = centers0.slice(0, 2);
+  if(!centers.length){
+    const xs = lines.flatMap(L=>L.ws.filter(w=>w.x0>=labelEdge && /\d/.test(w.t)).map(w=>(w.x0+w.x1)/2)).sort((a,b)=>a-b);
+    if(!xs.length) return {cols:[], rows:[]};
+    let gap = 0, at = -1; for(let i=1;i<xs.length;i++) if(xs[i]-xs[i-1] > gap){ gap = xs[i]-xs[i-1]; at = i; }
+    centers = gap > W*0.15 ? [xs.slice(0,at), xs.slice(at)].map(a=>a.reduce((x,y)=>x+y,0)/a.length) : [xs.reduce((x,y)=>x+y,0)/xs.length];
+  }
+  const nearest = x => centers.reduce((b,c,i)=>Math.abs(x-c) < Math.abs(x-centers[b]) ? i : b, 0);
+  // 行ごとに、項目名と各列の語に分ける
+  const cand = [];
+  for(const L of lines){
+    const lab = L.ws.filter(w=>w.x1 <= labelEdge + 4).map(w=>w.t).join("");
+    const cols = centers.map(()=>[]);
+    for(const w of L.ws.filter(w=>w.x0 > labelEdge)) cols[nearest((w.x0+w.x1)/2)].push(w);
+    if(!cols.some(c=>c.length)) continue;
+    if(/データ名|20\d\d-\d/.test(lab + cols.flat().map(w=>w.t).join(""))) continue; // 見出しの行
+    cand.push({lab, c:compactLabel(lab), cols});
+  }
+  // 項目名を画面の並びに当てる：まず似ている名前で（上から順に、並びが逆にならないように）
+  const idx = cand.map(()=>-1); let last = -1;
+  cand.forEach((r,i)=>{
+    let best = -1, bs = 0;
+    SHOT_ROWS.forEach((x,j)=>{ if(j<=last) return; const v = similar(r.c, x.c) - (j-last-1)*0.02; if(v > bs){ bs = v; best = j; } });
+    if(best>=0 && bs >= 0.6){ idx[i] = best; last = best; }
+  });
+  // 名前が読めなかった行：前後の行の並びから決める（前の行の次の項目）
+  for(let i=0;i<cand.length;i++){
+    if(idx[i]>=0) continue;
+    const prev = i>0 ? idx[i-1] : -1;
+    let k = i+1; while(k<cand.length && idx[k]<0) k++;
+    const next = k<cand.length ? idx[k] : SHOT_ROWS.length;
+    if(prev+1 < next && (next - prev) === (k - i + 1)) idx[i] = prev+1;
+  }
+  const rows = [];
+  cand.forEach((r,i)=>{
+    if(idx[i]<0) return;
+    const def = SHOT_ROWS[idx[i]];
+    if(!def.key) return;
+    const f = BY_KEY[def.key];
+    const raw = r.cols.map(ws=>ws.map(w=>w.t).join(" "));
+    const vals = r.cols.map(ws=>{
+      if(def.dec==null){ // 文字の項目（判定の言葉。増減の矢印は付かない）：語をつなぐ
+        const t = ws.map(w=>w.t).join("").replace(/\s+/g,"").replace(/[▲▼△▽]/g,"");
+        return t && !/\d/.test(t) ? t.slice(0, 20) : null;
+      }
+      // 数字の項目：いちばん右の数字の語（左にある増減の矢印を読み違えた語を避ける）
+      const w = [...ws].reverse().find(w=>/\d/.test(w.t));
+      if(!w) return null;
+      const m = w.t.replace(/,/g,".").match(/-?\d+(\.\d+)?/);
+      if(!m) return null;
+      let v = Number(m[0]);
+      if(!m[1] && def.dec) v = v / Math.pow(10, def.dec); // 小数点が消えた（578 → 57.8）
+      v = roundTo(v, f.dp);
+      return v>=f.min && v<=f.max ? v : null;
+    });
+    rows.push({key:def.key, label:f.label, vals, raw});
+  });
+  const cols = centers.map((_,i)=>(header||[])[i] ? {date:header[i].date, hm:header[i].hm, sortKey:header[i].sortKey} : null);
+  return {cols, rows};
+}
+/* 読み取った表を、測定ごとの記録 [{when, vals:{項目:値}}] にする */
+function shotRecords(shot){
+  return shot.cols.map((when,i)=>{ const vals = {}; for(const r of shot.rows) if(r.vals[i]!=null) vals[r.key] = r.vals[i]; return {when, vals}; });
+}
+
+/* ---------- スクショの読み取り（ブラウザだけ） ----------
+   worker：Tesseract の worker。画面全体を読み、見出し（日時）は灰色で小さいので切り出して拡大・濃くして読み直す */
+function wordsOf(data, sx, sy, k){
+  const out = [], push = w => { if(w.text && w.text.trim()) out.push({t:w.text, x0:w.bbox.x0/k+sx, x1:w.bbox.x1/k+sx, y0:w.bbox.y0/k+sy, y1:w.bbox.y1/k+sy}); };
+  if(data && data.blocks && data.blocks.length){ for(const b of data.blocks) for(const p of b.paragraphs||[]) for(const l of p.lines||[]) for(const w of l.words||[]) push(w); }
+  else for(const w of (data && data.words) || []) push(w);
+  return out;
+}
+async function readShot(worker, file){
+  const bmp = await createImageBitmap(file);
+  const scale = bmp.width > 1400 ? 1200/bmp.width : 1;
+  const W = Math.round(bmp.width*scale), H = Math.round(bmp.height*scale);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d", {willReadFrequently:true}); g.fillStyle = "#fff"; g.fillRect(0,0,W,H); g.drawImage(bmp, 0, 0, W, H);
+  const words = wordsOf((await worker.recognize(c)).data, 0, 0, 1);
+  // 見出しの範囲：「データ名」の行、なければ最初の「体重」の行の上
+  const ls = linesOf(words);
+  const hd = ls.find(L=>/デー|データ/.test(L.ws.map(w=>w.t).join("")));
+  const first = ls.find(L=>/体重/.test(L.ws.map(w=>w.t).join("")));
+  let y0, y1;
+  if(hd){ y0 = Math.max(0, Math.min(...hd.ws.map(w=>w.y0)) - 60); y1 = Math.min(H, Math.max(...hd.ws.map(w=>w.y1)) + 60); }
+  else if(first){ y1 = Math.max(10, Math.min(...first.ws.map(w=>w.y0)) - 4); y0 = Math.max(0, y1 - 400); }
+  else { y0 = 0; y1 = Math.round(H*0.15); }
+  const k = 2, hc = document.createElement("canvas"); hc.width = W*k; hc.height = (y1-y0)*k;
+  const hg = hc.getContext("2d", {willReadFrequently:true}); hg.drawImage(c, 0, y0, W, y1-y0, 0, 0, W*k, (y1-y0)*k);
+  const img = hg.getImageData(0,0,hc.width,hc.height), d = img.data;
+  for(let i=0;i<d.length;i+=4){ const v = (d[i]+d[i+1]+d[i+2])/3; const o = v >= 232 ? 255 : Math.round(v*0.45); d[i]=d[i+1]=d[i+2]=o; }
+  hg.putImageData(img,0,0);
+  const head = shotHeader(wordsOf((await worker.recognize(hc)).data, 0, y0, k));
+  const shot = parseShot(words, W, head);
+  return {shot, records: shotRecords(shot), text: ls.map(L=>L.ws.map(w=>w.t).join(" ")).join("\n")};
+}
+/* 何枚かのスクショの読み取り結果をまとめる。同じ日時の測定は1つにし、値は先に読めたものに空欄を足す */
+function mergeShots(list){
+  const out = [];
+  for(const r of list){
+    const same = r.when && out.find(o=>o.when && o.when.sortKey===r.when.sortKey);
+    if(same){ for(const [k,v] of Object.entries(r.vals)) if(same.vals[k]==null) same.vals[k] = v; }
+    else out.push({when:r.when, vals:{...r.vals}});
+  }
+  return out.sort((a,b)=>(b.when?b.when.sortKey:"").localeCompare(a.when?a.when.sortKey:""));
+}
+
+/* 選んだ測定を体の記録に入れる。picks：[{date, hm, vals}]。同じ日を2つ選んだときは、早い時刻の測定を使う。
+   入れるのは読み取った項目だけで、ほかの項目（安静時心拍・睡眠など）は残す。入れた日の配列を返す */
+function applyRecords(body, picks){
+  const byDay = {};
+  for(const p of picks){ if(!p.date) continue; const cur = byDay[p.date]; if(!cur || (p.hm||"99") < (cur.hm||"99")) byDay[p.date] = p; }
+  for(const [k,p] of Object.entries(byDay)) body[k] = {...(body[k]||{}), ...p.vals, ...(p.hm?{weighedAt:p.hm}:{})};
+  return Object.keys(byDay).sort();
+}
+
+const api = {readShot, mergeShots, applyRecords, FIELDS, TEXT_FIELDS, SHOT_ROWS, similar, linesOf, shotHeader, parseShot, shotRecords, BY_KEY, parseTable, xlsxRows, mapHeaders, matchField, parseWhen, parseNum, readRows, planImport, applyImport, series, rolling, trend, fieldsWithData, bits, fmtVal};
 if(typeof module !== "undefined" && module.exports) module.exports = api;
 else root.RunBody = api;
 })(typeof window !== "undefined" ? window : globalThis);

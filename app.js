@@ -273,7 +273,9 @@ function renderSettings(){
   const bi = `<div class="section" id="bodyImportSec"><div class="card"><b>体重計アプリから取り込む（INSMART Health など）</b>
     <div class="small muted">体重計アプリの書き出し機能で作ったファイル（CSV・テキスト・Excel）を選ぶと、体重・体脂肪率・筋肉量・体水分率・骨量・内臓脂肪・基礎代謝などを日ごとに取り込みます。取り込む前に内容を確認できます。ファイルはこのスマホの中だけで読み、どこにも送りません。</div>
     <div class="small muted">体重と体脂肪率だけなら、上の「ヘルスケアから取り込む」でも入ります。</div>
-    <label class="btn ghost" for="biFile" style="text-align:center">ファイルを選んで取り込む<input type="file" id="biFile" accept=".csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label></div></div>`;
+    <label class="btn ghost" for="biShot" style="text-align:center">「データの比較」画面のスクショから読み取る<input type="file" id="biShot" accept="image/*" multiple hidden></label>
+    <div class="small muted">INSMART Health の「データの比較」画面（2回分の測定が左右に並ぶ一覧）のスクショを選ぶと、全項目を読み取ります。何枚でも選べます。読み取ったあと、測定ごとに記録するかどうかを選べます。</div>
+    <label class="btn ghost" for="biFile" style="text-align:center">書き出しファイルを選んで取り込む<input type="file" id="biFile" accept=".csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label></div></div>`;
   const backup = (window.RunSync ? syncCard() : "") + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
     <div class="small muted">${window.RunSync && RunSync.status().configured ? "データはこの端末と GitHub（非公開）に保存されています。" : "データはこのスマホの中だけに保存されています。"}機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
     <div class="btns"><button class="btn ghost" id="exportBtn">データを書き出す</button><label class="btn ghost" for="importFile" style="text-align:center">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div></div></div>
@@ -365,11 +367,12 @@ function openBody(k0){
   const cur = DB.body[k0] || {};
   const inp = f => `<div class="field"><label for="bf_${f.key}">${esc(f.label)}${f.unit?`（${esc(f.unit)}）`:""}</label><input id="bf_${f.key}" inputmode="decimal" value="${cur[f.key]!=null?esc(cur[f.key]):""}" placeholder="—"></div>`;
   const main = RunBody.FIELDS.filter(f=>BODY_MAIN.includes(f.key)), more = RunBody.FIELDS.filter(f=>!BODY_MAIN.includes(f.key));
-  const hasMore = more.some(f=>cur[f.key]!=null);
+  const hasMore = more.some(f=>cur[f.key]!=null) || RunBody.TEXT_FIELDS.some(f=>cur[f.key]);
+  const tinp = f => `<div class="field"><label for="bf_${f.key}">${esc(f.label)}</label><input id="bf_${f.key}" value="${esc(cur[f.key]||"")}" placeholder="—"></div>`;
   openSheet(`<h3>体の記録</h3>
     <div class="field"><label for="bfDate">日付</label><input type="date" id="bfDate" value="${k0}"></div>
     <div class="grid2">${main.map(inp).join("")}</div>
-    <details${hasMore?" open":""}><summary class="small">ほかの項目（BMI・体水分率・骨量・内臓脂肪・基礎代謝など）</summary><div class="grid2">${more.map(inp).join("")}</div></details>
+    <details${hasMore?" open":""}><summary class="small">ほかの項目（BMI・体水分率・骨量・内臓脂肪・基礎代謝など）</summary><div class="grid2">${more.map(inp).join("")}${RunBody.TEXT_FIELDS.map(tinp).join("")}</div></details>
     <div class="small muted">体重計の画面やアプリの値をそのまま入れてください。空欄の項目は保存しません。</div>
     <div id="bfErr"></div>
     <div class="btns"><button class="btn primary" id="bfSave">保存</button><button class="btn ghost" data-close-sheet="1">やめる</button></div>`, ()=>{
@@ -382,12 +385,13 @@ function openBody(k0){
         if(v==null || v < f.min || v > f.max){ bad.push(`${f.label}（${f.min}〜${f.max}${f.unit}）`); continue; }
         vals[f.key] = Math.round(v*Math.pow(10,f.dp))/Math.pow(10,f.dp);
       }
+      for(const f of RunBody.TEXT_FIELDS){ const t = $("bf_"+f.key).value.trim(); if(t) vals[f.key] = t.slice(0, 20); }
       if(bad.length){ $("bfErr").innerHTML = `<div class="note bad small">入力を確かめてください：${bad.map(esc).join("、")}</div>`; return; }
       // 日付を変えたときは、元の日の体組成を新しい日へ移す（元の日の安静時心拍・睡眠は残す）
       const base = k===k0 ? {...cur} : {...(DB.body[k]||{})};
-      for(const f of RunBody.FIELDS) delete base[f.key];
+      for(const f of [...RunBody.FIELDS, ...RunBody.TEXT_FIELDS]) delete base[f.key];
       const next = {...base, ...vals};
-      if(k!==k0){ const old = {...cur}; for(const f of RunBody.FIELDS) delete old[f.key]; if(Object.keys(old).some(x=>x!=="mtime")) DB.body[k0] = old; else delete DB.body[k0]; }
+      if(k!==k0){ const old = {...cur}; for(const f of [...RunBody.FIELDS, ...RunBody.TEXT_FIELDS]) delete old[f.key]; delete old.weighedAt; if(Object.keys(old).some(x=>x!=="mtime")) DB.body[k0] = old; else delete DB.body[k0]; }
       if(Object.keys(next).some(x=>x!=="mtime")) DB.body[k] = next; else delete DB.body[k];
       persist(); closeSheet(); render(); toast(storageOK ? "体の記録を保存しました" : "この端末に保存できませんでした");
     };
@@ -444,6 +448,75 @@ async function bodyImport(file){
     if(ap) ap.onclick = ()=>{
       RunBody.applyImport(res, DB.body); persist(); closeSheet(); render();
       toast(storageOK ? `体の記録を取り込みました（新しく${plan.add.length}日・更新${plan.change.length}日）` : "この端末に保存できませんでした");
+    };
+  });
+}
+/* 体重計アプリの「データの比較」画面のスクショを読み取る。読み取りは端末の中だけ（画像はどこにも送らず、保存もしない） */
+async function bodyShotImport(files){
+  openSheet(`<h3>スクショを読み取る</h3><div class="banner"><span class="spin"></span><span id="bsTxt">読み取りの準備をしています…</span></div>
+    <div class="small muted">1枚あたり10〜30秒ほどかかります。画面を閉じずに待ってください。</div>`);
+  const recs = [], texts = [];
+  let worker = null;
+  try{
+    await RunOcr.loadTesseract();
+    worker = await Tesseract.createWorker(["jpn","eng"], 1);
+    for(let i=0;i<files.length;i++){
+      const t = $("bsTxt"); if(t) t.textContent = `読み取っています（${i+1}/${files.length}枚目）`;
+      const r = await RunBody.readShot(worker, files[i]);
+      recs.push(...r.records); texts.push(r.text);
+    }
+  }catch(e){
+    openSheet(`<h3>スクショを読み取る</h3><div class="note bad">${e && e.message==="load" ? "読み取りに必要な部品を取得できませんでした（初回は通信が必要です）。電波のよいところでもう一度試してください。" : "画像を読み取れませんでした。"}</div><button class="btn ghost" data-close-sheet="1">閉じる</button>`);
+    return;
+  }finally{ if(worker) worker.terminate(); }
+  const list = RunBody.mergeShots(recs).filter(r=>Object.keys(r.vals).length);
+  if(!list.length){
+    openSheet(`<h3>スクショを読み取る</h3><div class="note bad">項目と値を読み取れませんでした。INSMART Health の「データの比較」画面のスクショか確かめてください。</div>
+      <details><summary class="small">読み取った文字</summary><pre class="small" style="white-space:pre-wrap">${esc(texts.join("\n---\n"))}</pre></details>
+      <button class="btn ghost" data-close-sheet="1">閉じる</button>`);
+    return;
+  }
+  openShotReview(list);
+}
+/* 読み取った測定を、測定ごとに確認・修正して、記録するものを選ぶ。列＝測定、行＝項目 */
+function openShotReview(list){
+  const keys = [...RunBody.FIELDS, ...RunBody.TEXT_FIELDS].filter(f=>list.some(r=>r.vals[f.key]!=null));
+  const same = r => { const cur = r.when && DB.body[r.when.date]; return !!cur && Object.entries(r.vals).every(([k,v])=>cur[k]===v); };
+  const head = list.map((r,i)=>{
+    const has = r.when && RunBody.bits(DB.body[r.when.date]||{}).length;
+    return `<th class="shotcol"><label class="row" style="gap:6px;justify-content:center"><input type="checkbox" id="bsUse${i}"${same(r)?"":" checked"}>記録する</label>
+      <input type="date" id="bsDate${i}" value="${r.when?r.when.date:""}" aria-label="${i+1}つ目の測定の日付">
+      <div class="small muted num">${r.when&&r.when.hm?`${esc(r.when.hm)} の測定`:"日時を読めませんでした"}</div>
+      <div class="small ${same(r)?"muted":has?"warn-t":"muted"}">${same(r)?"記録済み（同じ値）":has?"この日の記録を上書き":"新しい日"}</div></th>`;
+  }).join("");
+  const rows = keys.map(f=>`<tr><td>${esc(f.label)}${f.unit?`<small class="muted">（${esc(f.unit)}）</small>`:""}</td>${list.map((r,i)=>`<td><input class="num" id="bs_${i}_${f.key}" ${f.dp!=null?'inputmode="decimal"':""} value="${r.vals[f.key]!=null?esc(r.vals[f.key]):""}" placeholder="—"></td>`).join("")}</tr>`).join("");
+  openSheet(`<h3>読み取った内容の確認</h3>
+    <div class="small muted">${list.length}回分の測定を読み取りました。記録する測定にチェックを入れ、値が画面と違うところは直してください。空欄の項目は記録しません。</div>
+    <div style="overflow-x:auto"><table class="viz-table shot-table"><tr><th></th>${head}</tr>${rows}</table></div>
+    <div class="small muted">朝5時より前の測定は前日の記録になります。同じ日に2回分を記録するときは、早い時刻の測定を使います。標準体重と増減の目安は記録しません。</div>
+    <div id="bsErr"></div>
+    <div class="btns"><button class="btn primary" id="bsSave">チェックした測定を記録する</button><button class="btn ghost" data-close-sheet="1">やめる</button></div>`, ()=>{
+    $("bsSave").onclick = ()=>{
+      const picks = [], bad = [];
+      list.forEach((r,i)=>{
+        if(!$("bsUse"+i).checked) return;
+        const date = $("bsDate"+i).value;
+        if(!date){ bad.push(`${i+1}つ目の測定の日付`); return; }
+        const vals = {};
+        for(const f of keys){
+          const raw = $(`bs_${i}_${f.key}`).value.trim(); if(raw==="") continue;
+          if(f.dp==null){ vals[f.key] = raw.slice(0,20); continue; }
+          const v = RunBody.parseNum(raw);
+          if(v==null || v < f.min || v > f.max){ bad.push(`${mdw(date)}の${f.label}（${f.min}〜${f.max}${f.unit}）`); continue; }
+          vals[f.key] = Math.round(v*Math.pow(10,f.dp))/Math.pow(10,f.dp);
+        }
+        if(Object.keys(vals).length) picks.push({date, hm:(r.when && r.when.date===date) ? r.when.hm : "", vals});
+      });
+      if(bad.length){ $("bsErr").innerHTML = `<div class="note bad small">入力を確かめてください：${bad.map(esc).join("、")}</div>`; return; }
+      if(!picks.length){ $("bsErr").innerHTML = `<div class="note small">記録する測定にチェックを入れてください。</div>`; return; }
+      const days = RunBody.applyRecords(DB.body, picks);
+      persist(); closeSheet(); render();
+      toast(storageOK ? `体の記録を保存しました（${days.map(md).join("・")}）` : "この端末に保存できませんでした");
     };
   });
 }
@@ -1481,6 +1554,7 @@ document.addEventListener("click", e=>{
 });
 document.addEventListener("change", e=>{
   if(e.target.id==="bodyField"){ UI.bodyField = e.target.value; saveUI(); render(); return; }
+  if(e.target.id==="biShot" && e.target.files.length){ const fs = [...e.target.files]; e.target.value = ""; bodyShotImport(fs); return; }
   if(e.target.id==="biFile" && e.target.files[0]){ const f = e.target.files[0]; e.target.value = ""; bodyImport(f); return; }
   if(e.target.id==="logSort"){ UI.logSort = e.target.value; saveUI(); render(); return; }
   if(e.target.id==="simPct"){ UI.simPct = +e.target.value; saveUI(); openSimilar(e.target.dataset.sim); return; }
