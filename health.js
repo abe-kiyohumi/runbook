@@ -234,7 +234,7 @@ async function readHealthExport(file, opts, onProgress){
   return res;
 }
 
-const api = {createParser, readHealthExport, hkTime, sleepByDay};
+const api = {createParser, readHealthExport, hkTime, sleepByDay, loadFflate};
 root.HealthImport = api;
 if(typeof module!=="undefined") module.exports = api;
 })(typeof window!=="undefined" ? window : globalThis);

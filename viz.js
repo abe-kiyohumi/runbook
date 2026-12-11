@@ -104,7 +104,8 @@ function niceTicks(lo, hi, count){
   return out;
 }
 /* points：[{date:"YYYY-MM-DD", y:数値, label:"説明"}]（古い順でなくてもよい）
-   opts：{fmt:目盛りの書き方, invert:true なら小さい値ほど上（ペース）, unit:"単位"} */
+   opts：{fmt:目盛りの書き方, invert:true なら小さい値ほど上（ペース）, unit:"単位",
+          avg:[{date, y}]（あれば、ならした線を太く重ね、毎回の点は薄くする。体重の7日間の平均など）, avgLabel:"線の名前"} */
 function trendSvg(points, opts){
   const o = opts||{};
   const ps = (points||[]).filter(p=>isNum(p.y) && p.date).sort((a,b)=>a.date.localeCompare(b.date) || 0);
@@ -112,17 +113,20 @@ function trendSvg(points, opts){
   const W = 340, H = 168, L = 46, Rr = 10, T = 12, B = 26;
   const fmt = o.fmt || (v=>String(v));
   const xs = ps.map(p=>dayNum(p.date)), x0 = Math.min(...xs), x1 = Math.max(...xs);
-  const ys = ps.map(p=>p.y), ticks = niceTicks(Math.min(...ys), Math.max(...ys), 3);
+  const av = (o.avg||[]).filter(p=>isNum(p.y) && p.date).sort((a,b)=>a.date.localeCompare(b.date));
+  const ys = ps.map(p=>p.y).concat(av.map(p=>p.y)), ticks = niceTicks(Math.min(...ys), Math.max(...ys), 3);
   const y0 = ticks[0], y1 = ticks[ticks.length-1];
   const X = x => L + (x1===x0 ? (W-L-Rr)/2 : (x-x0)/(x1-x0)*(W-L-Rr));
   const Y = y => { const f = (y-y0)/(y1-y0); return T + (o.invert ? f : 1-f)*(H-T-B); };
   let s = `<svg class="viz" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escX(o.title||"推移グラフ")}">`;
   for(const t of ticks){ const y = Y(t).toFixed(1); s += `<line x1="${L}" y1="${y}" x2="${W-Rr}" y2="${y}" stroke="var(--line)" stroke-width="1"/><text x="${L-6}" y="${(+y+4).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--muted)">${escX(fmt(t))}</text>`; }
   s += `<text x="${L}" y="${H-8}" font-size="10" fill="var(--muted)">${escX(mdOf(ps[0].date))}</text><text x="${W-Rr}" y="${H-8}" text-anchor="end" font-size="10" fill="var(--muted)">${escX(mdOf(ps[ps.length-1].date))}</text>`;
-  s += `<polyline points="${ps.map(p=>`${X(dayNum(p.date)).toFixed(1)},${Y(p.y).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const line = (list, attrs) => `<polyline points="${list.map(p=>`${X(dayNum(p.date)).toFixed(1)},${Y(p.y).toFixed(1)}`).join(" ")}" fill="none" ${attrs} stroke-linejoin="round" stroke-linecap="round"/>`;
+  if(av.length) s += line(ps, `stroke="var(--s1)" stroke-opacity=".35" stroke-width="1"`) + line(av, `stroke="var(--s2)" stroke-width="2.5"`);
+  else s += line(ps, `stroke="var(--s1)" stroke-width="2"`);
   for(const p of ps){
     const x = X(dayNum(p.date)), y = Y(p.y);
-    s += `<g><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12" fill="transparent"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="var(--s1)" stroke="var(--surface)" stroke-width="2"/><title>${escX(`${mdOf(p.date)} ${fmt(p.y)}${o.unit||""}${p.label?` ・ ${p.label}`:""}`)}</title></g>`;
+    s += `<g><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12" fill="transparent"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${av.length?3.5:4}" fill="var(--s1)"${av.length?' fill-opacity=".45"':""} stroke="var(--surface)" stroke-width="${av.length?1:2}"/><title>${escX(`${mdOf(p.date)} ${fmt(p.y)}${o.unit||""}${p.label?` ・ ${p.label}`:""}`)}</title></g>`;
   }
   return s + `</svg>`;
 }
