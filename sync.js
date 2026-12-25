@@ -7,7 +7,7 @@
 "use strict";
 (function(root){
 
-const COLS = ["runs","plans","weeks","body","insights"]; // insights：AIの成長メモ（キーは保存日時 "2026-12-11T08:50"）
+const COLS = ["runs","plans","weeks","body","insights","shoes"]; // insights：AIの成長メモ（キーは保存日時 "2026-12-11T08:50"）、shoes：シューズ（キーは登録日から始まる id）
 const STATE_KEY = "runbook.sync.v1";
 const DIR = "data";
 const DEFAULT_REPO = "abe-kiyohumi/runbook_data";
