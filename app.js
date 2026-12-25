@@ -1,9 +1,10 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.21";
+const APP_VERSION = "2.22";
 /* 更新の内容（新しい順）。バージョンを上げたら、ここにも本人向けのやさしい言葉で足す。
    画面上部のバージョン（v2.19 など）を押すと出る */
 const CHANGELOG = [
+  ["2.22", "2026-12-25", ["ランの記録に、天気・気温（自分で測った値）・履いたシューズ・補給（ジェルや水分）・痛みの部位を残せるようにしました", "心拍がおかしいと感じた回は、記録のなかで「心拍を集計から外す」を選べます", "シューズの走行距離を自動で足していき、買い替えの目安（500km）が近づくとお知らせします。設定タブで登録します", "週のまとめに、前の週と比べた距離の増え方（上限+10%）を出すようにしました"]],
   ["2.21", "2026-12-11", ["Gemini で、無料の枠では使えないモデルに当たって「上限に達しました」と出る問題を直しました。無料で使えるモデルを自動で探して切り替えます", "うまくいかなかったときに、Google からの説明も見られるようにしました"]],
   ["2.20", "2026-12-11", ["Gemini で「選んだモデルが見つかりませんでした」と出る問題を直しました。使えるモデルを自動で探して切り替えます"]],
   ["2.19", "2026-12-11", ["Gemini の API キーが「形が違う」と断られて保存できない問題を直しました", "体のページから、体重計アプリの「データの比較」画面の画像で記録を追加できるようにしました（体の記録タブ・体のカレンダー・右下の＋）", "バージョンを押すと、このように更新の内容を見られるようにしました"]],
@@ -33,6 +34,10 @@ const TYPES = {
 const POINT = new Set(["long","threshold","interval","race"]);
 const RPE_CAP = ["とても楽","楽","楽","やや楽","ややきつい","ややきつい","きつい","かなりきつい","非常にきつい","限界"];
 const FATIGUE_CAP = ["元気","少し疲れ","疲れ","かなり疲れ","限界"];
+/* 天気は自分で感じたものを選ぶ（時計の気温センサーは体温や日差しで高く出るので、気温も手入力にする） */
+const WEATHERS = ["晴れ","くもり","雨","雪","路面が凍っていた"];
+const PAIN_PARTS = ["ふくらはぎ","すね","ひざ","太もも","足首","足の裏・かかと","股関節","腰","その他"];
+const SHOE_WARN_KM = 500;          // 買い替えの目安（一般に500〜800km）
 const HOLIDAYS = new Set(["2026-10-12","2026-11-03","2026-11-23","2027-01-01","2027-01-11","2027-02-11","2027-02-23","2027-03-22","2027-04-29","2027-05-03","2027-05-04","2027-05-05"]);
 const EST_MAX_HR = 197;            // 220 - 23歳（推定）
 const EASY_HR_LIMIT = Math.round(EST_MAX_HR * 0.80);
@@ -84,6 +89,7 @@ if(!DB){
   persist();
 }
 if(!DB.body) DB.body = {};
+if(!DB.shoes) DB.shoes = {}; // シューズ（キーは登録日から始まる id）
 if(!DB.insights) DB.insights = {}; // AIの成長メモ（キーは保存した日時）
 if(!DB.deleted) DB.deleted = {};
 /* 保存。fromSync=true は同期で取り込んだ内容の保存（この端末での変更として数えない） */
@@ -131,12 +137,21 @@ function weekStats(mon){
 const hasPain = r => !!r.pain || /痛|違和感/.test(r.memo||"");
 function hrSuspicious(r){
   if(!r.avgHr) return false;
+  if(r.hrExclude) return true;     // 本人が「この回の心拍は外す」と選んだ回
   if(r.avgHr < 70 || r.avgHr > 215) return true;
   if(r.maxHr && r.avgHr > r.maxHr) return true;
   // 体感がかなり楽（RPE≦3）なのに心拍が推定最大の90%以上 → 手首心拍の誤作動の可能性
   if(r.rpe && r.rpe <= 3 && r.avgHr >= EST_MAX_HR*0.9) return true;
   return false;
 }
+
+/* ---------- シューズ ---------- */
+const shoeList = () => Object.entries(DB.shoes||{}).map(([id,s])=>({id,...s})).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+// 走行距離＝最初に入れた距離＋そのシューズで記録したランの距離の合計
+const shoeKm = id => { const s = (DB.shoes||{})[id]; return s ? (s.startKm||0) + Object.values(DB.runs).filter(r=>r.shoeId===id).reduce((a,r)=>a+(r.distanceKm||0),0) : 0; };
+const shoeName = id => { const s = (DB.shoes||{})[id]; return s ? s.name : ""; };
+/* 記録の天気・シューズ・補給をひとことにまとめる（記録の一覧・AIへの相談文で共通） */
+const extraBits = r => [r.weather||"", r.tempC!=null?`気温${r.tempC}℃`:"", r.shoeId&&shoeName(r.shoeId)?`シューズ ${shoeName(r.shoeId)}`:"", r.fuel?`補給 ${r.fuel}`:""].filter(Boolean);
 
 /* ---------- rendering ---------- */
 const $ = id => document.getElementById(id);
@@ -268,7 +283,8 @@ function runCard(id,r){
   const flags = [];
   if(r.rpe) flags.push(`<span class="pill ${r.rpe>=8?"bad":r.rpe>=6?"warn":"ok"}">強度 ${r.rpe}/10</span>`);
   if(r.fatigue) flags.push(`<span class="pill ${r.fatigue>=4?"bad":r.fatigue>=3?"warn":"ok"}">疲労 ${r.fatigue}/5</span>`);
-  if(hasPain(r)) flags.push(`<span class="pill bad">痛み・違和感</span>`);
+  if(hasPain(r)) flags.push(`<span class="pill bad">痛み・違和感${r.painPart?`（${esc(r.painPart)}）`:""}</span>`);
+  if(r.weather || r.tempC!=null) flags.push(`<span class="pill">${esc([r.weather||"", r.tempC!=null?`${r.tempC}℃`:""].filter(Boolean).join(" "))}</span>`);
   if(!r.rpe || !r.fatigue) flags.push(`<span class="pill warn">体感を入力</span>`);
   const t = String(r.startAt||"").slice(11,16);
   const ty = TYPES[runTypeOf(r)];
@@ -313,6 +329,16 @@ function geminiCard(){
     ${g.configured?`<button class="btn ghost" id="gemOff">この端末から API キーを消す</button>`:""}</div></div>`;
 }
 /* 設定タブ：記録そのもの以外（同期・相談用プロフィール・ヘルスケアの取り込み・バックアップ・データの引っ越し） */
+function shoeCard(){
+  const rows = shoeList().map(sh=>{ const km = shoeKm(sh.id), warn = !sh.retired && km>=SHOE_WARN_KM;
+    return `<div class="row between" style="gap:8px;align-items:center"><div><b>${esc(sh.name)}</b>${sh.retired?` <span class="pill">引退</span>`:""}${warn?` <span class="pill warn">買い替えの目安</span>`:""}<div class="small muted num">${r1(km)} km</div></div>
+      <div class="btns" style="margin:0"><button class="btn ghost sm" data-shoe-retire="${esc(sh.id)}">${sh.retired?"戻す":"引退"}</button><button class="btn ghost sm" data-shoe-del="${esc(sh.id)}">削除</button></div></div>`; }).join("");
+  return `<div class="section"><div class="card"><b>シューズ</b>
+    <div class="small muted">登録しておくと、ランの記録で選ぶだけで走行距離が積み上がります。一般に${SHOE_WARN_KM}〜800kmが買い替えの目安です（体重・走り方・靴の種類で変わります）。</div>
+    ${rows || `<div class="small muted">まだ登録がありません。</div>`}
+    <div class="grid2"><div class="field"><label for="shoeName">名前（例：ペガサス）</label><input id="shoeName"></div><div class="field"><label for="shoeStart">すでに走った距離 km（任意）</label><input id="shoeStart" inputmode="decimal"></div></div>
+    <button class="btn ghost" id="shoeAdd">追加</button></div></div>`;
+}
 function renderSettings(){
   const prof = `<div class="section"><div class="card"><b>相談用プロフィール</b>
     <div class="small muted">AIに相談する文章の先頭に入ります。目標や走れる日数が変わったら書き換えてください。</div>
@@ -329,7 +355,8 @@ function renderSettings(){
     <label class="btn ghost" for="biShot" style="text-align:center">「データの比較」画面のスクショから読み取る<input type="file" id="biShot" accept="image/*" multiple hidden></label>
     <div class="small muted">INSMART Health の「データの比較」画面（2回分の測定が左右に並ぶ一覧）のスクショを選ぶと、全項目を読み取ります。何枚でも選べます。読み取ったあと、測定ごとに記録するかどうかを選べます。</div>
     <label class="btn ghost" for="biFile" style="text-align:center">書き出しファイルを選んで取り込む<input type="file" id="biFile" accept=".csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label></div></div>`;
-  const backup = (window.RunSync ? syncCard() : "") + (window.RunGemini ? geminiCard() : "") + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
+  const shoes = shoeCard();
+  const backup = (window.RunSync ? syncCard() : "") + (window.RunGemini ? geminiCard() : "") + shoes + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
     <div class="small muted">${window.RunSync && RunSync.status().configured ? "データはこの端末と GitHub（非公開）に保存されています。" : "データはこのスマホの中だけに保存されています。"}機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
     <div class="btns"><button class="btn ghost" id="exportBtn">データを書き出す</button><label class="btn ghost" for="importFile" style="text-align:center">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div></div></div>
     <div class="section"><div class="card"><b>データの引っ越し（Safari ⇄ ホーム画面のアプリ）</b>
@@ -819,7 +846,12 @@ function weekCard(mon){
       <div class="stat"><b class="num">${st.avgHr?Math.round(st.avgHr):"—"}</b><span>平均心拍</span></div>
       <div class="stat"><b class="num">${st.avgRpe?r1(st.avgRpe):"—"}</b><span>体感強度 平均</span></div>
       <div class="stat"><b class="num">${st.maxFatigue??"—"}</b><span>疲労度 最大</span></div>
-    </div>${(()=>{ const b = bodyWeek(mon); const bits = [b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}`;
+    </div>${(()=>{
+      // 前週比。上限は+10%。今週は途中なので、上限を超えたときだけ知らせる
+      const pk = weekStats(addDays(mon,-7)).km; if(!(pk>0 && st.km>0)) return "";
+      const over = st.km > pk*1.1+0.05; if(isCur && !over) return "";
+      const pct = Math.round((st.km/pk-1)*100);
+      return `<div class="small num ${over?"":"muted"}"${over?` style="color:var(--bad);font-weight:700"`:""}>前週 ${r1(pk)}km → ${pct>0?"+":pct<0?"−":"±"}${Math.abs(pct)}%${over?"（上限の+10%を超えています。次の週は増やさず、回復週にしてください）":"（上限の+10%以内）"}</div>`; })()}${(()=>{ const b = bodyWeek(mon); const bits = [b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}`;
   let body = "";
   if(w){
     body = `${w.declaration?`<div class="decl">${esc(w.declaration)}</div>`:""}
@@ -930,7 +962,7 @@ function openRun(id){
     <div class="field"><label for="fMemo">メモ</label><textarea id="fMemo" rows="2">${esc(r.memo||"")}</textarea></div>
     <div class="btns"><button class="btn primary" id="rSave">保存</button><button class="btn ghost" id="rEdit">数値を直す</button><button class="btn danger" id="rDel">削除</button></div>`, sh=>{
     const feel = bindFeel(sh, r);
-    $("rSave").onclick = ()=>{ setRun(id,{...r, type:feel.type, rpe:feel.rpe, fatigue:feel.fatigue, pain:$("fPain").checked, memo:$("fMemo").value.trim()}); closeSheet(); render(); toast("保存しました"); };
+    $("rSave").onclick = ()=>{ setRun(id,{...r, type:feel.type, rpe:feel.rpe, fatigue:feel.fatigue, pain:$("fPain").checked, memo:$("fMemo").value.trim(), ...extraFromForm(feel)}); closeSheet(); render(); toast("保存しました"); };
     $("rEdit").onclick = ()=>openRunForm({...r}, id);
     const del = $("rDel");
     del.onclick = ()=>{ if(del.dataset.armed){ delRun(id); closeSheet(); render(); toast("記録を削除しました"); } else { del.dataset.armed="1"; del.textContent="もう一度押すと削除"; } };
@@ -949,10 +981,37 @@ function feelFields(r){
     <div class="flabel" style="margin-top:6px">疲労度（5段階）</div>
     <div class="scale five" id="fat">${[...Array(5)].map((_,i)=>`<button data-v="${i+1}" aria-pressed="${r.fatigue===i+1}" class="num">${i+1}</button>`).join("")}</div>
     <div class="scale-cap"><span>1 元気</span><span id="fatCap">${r.fatigue?FATIGUE_CAP[r.fatigue-1]:""}</span><span>5 限界</span></div>
-    <label class="toggle" for="fPain"><input type="checkbox" id="fPain" ${r.pain?"checked":""}>痛み・違和感がある</label></div>`;
+    <label class="toggle" for="fPain"><input type="checkbox" id="fPain" ${r.pain?"checked":""}>痛み・違和感がある</label>
+    <div class="field" id="painPartWrap"${r.pain?"":" hidden"}><label for="fPainPart">痛み・違和感の場所</label><select id="fPainPart">${selOpts(PAIN_PARTS, r.painPart)}</select>
+      <div class="small muted">痛みがあるときは走るのを止めて、続くようなら医療機関で相談してください。</div></div></div>
+  ${extraFields(r)}`;
+}
+/* 天気・気温・シューズ・補給。時計の気温センサーは体温や日差しで高く出るので、気温は天気アプリなどで見た値を入れる */
+function extraFields(r){
+  const shoes = shoeList().filter(s=>!s.retired || s.id===r.shoeId);
+  return `<div class="card"><div class="flabel">天気・気温・シューズ・補給</div>
+    <div class="types" id="rweather">${WEATHERS.map(w=>`<button type="button" class="wbtn" data-weather="${esc(w)}" aria-pressed="${r.weather===w}">${esc(w)}</button>`).join("")}</div>
+    <div class="grid2"><div class="field"><label for="fTemp">気温 ℃（天気アプリなどの値）</label><input id="fTemp" inputmode="decimal" value="${r.tempC??""}"></div>
+    ${shoes.length ? `<div class="field"><label for="fShoe">シューズ</label><select id="fShoe"><option value="">—</option>${shoes.map(s=>`<option value="${esc(s.id)}"${s.id===r.shoeId?" selected":""}>${esc(s.name)}</option>`).join("")}</select></div>` : `<div class="small muted">シューズは「設定」タブで登録すると選べます。</div>`}</div>
+    <div class="field"><label for="fFuel">補給（ジェル・水分・食べたものなど）</label><input id="fFuel" value="${esc(r.fuel||"")}" placeholder="例：ジェル1個・水500ml"></div>
+    ${r.avgHr?`<label class="toggle" for="fHrEx"><input type="checkbox" id="fHrEx" ${r.hrExclude?"checked":""}>この回の心拍は集計から外す（手首の計測がおかしいとき）</label>`:""}</div>`;
+}
+/* 保存するときに、天気・気温・シューズ・補給・痛みの場所・心拍の除外をまとめて取り出す */
+function extraFromForm(feel){
+  const pain = $("fPain").checked;
+  const hrEx = $("fHrEx");
+  return {
+    weather: feel.weather || null, tempC: num($("fTemp").value),
+    shoeId: ($("fShoe") ? $("fShoe").value : (feel.shoeId||"")) || null,
+    fuel: $("fFuel").value.trim() || null,
+    painPart: pain ? ($("fPainPart").value || null) : null,
+    hrExclude: hrEx ? hrEx.checked : !!feel.hrExclude
+  };
 }
 function bindFeel(sh, r){
-  const st = {rpe:r.rpe||null, fatigue:r.fatigue||null, type:runTypeOf(r)};
+  const st = {rpe:r.rpe||null, fatigue:r.fatigue||null, type:runTypeOf(r), weather:r.weather||null, shoeId:r.shoeId||null, hrExclude:!!r.hrExclude};
+  sh.querySelectorAll("[data-weather]").forEach(b=>b.onclick=()=>{ st.weather = st.weather===b.dataset.weather ? null : b.dataset.weather; sh.querySelectorAll("[data-weather]").forEach(x=>x.setAttribute("aria-pressed",x.dataset.weather===st.weather)); });
+  const pn = $("fPain"); if(pn) pn.onchange = ()=>{ $("painPartWrap").hidden = !pn.checked; };
   sh.querySelectorAll("[data-rtype]").forEach(b=>b.onclick=()=>{ st.type=b.dataset.rtype; sh.querySelectorAll("[data-rtype]").forEach(x=>x.setAttribute("aria-pressed",x===b)); });
   sh.querySelectorAll("#rpe button").forEach(b=>b.onclick=()=>{ st.rpe=+b.dataset.v; sh.querySelectorAll("#rpe button").forEach(x=>x.setAttribute("aria-pressed",x===b)); $("rpeCap").textContent=RPE_CAP[st.rpe-1]; });
   sh.querySelectorAll("#fat button").forEach(b=>b.onclick=()=>{ st.fatigue=+b.dataset.v; sh.querySelectorAll("#fat button").forEach(x=>x.setAttribute("aria-pressed",x===b)); $("fatCap").textContent=FATIGUE_CAP[st.fatigue-1]; });
@@ -1050,6 +1109,7 @@ function openRunForm(r, existingId){
         trainingLoad: num($("fLoad").value), trainingLoadLevel: $("fLoadl").value || null,
         recoveryHours: num($("fRec").value), vitality: num(String($("fVit").value).replace(/^\+/,"")),
         type: feel.type, rpe: feel.rpe, fatigue: feel.fatigue, pain: $("fPain").checked, memo: $("fMemo").value.trim(),
+        ...extraFromForm(feel),
         createdAt: r.createdAt || jstNowText()
       };
       setRun(existingId || `${date.replace(/-/g,"")}-${Date.now().toString(36)}`, data);
@@ -1282,12 +1342,13 @@ function runDetail(r){
   return [
     `■ ${mdw(r.date)} ${String(r.startAt||"").slice(11,16)}開始　種類：${TYPES[runTypeOf(r)].label}（予定：${p?(TYPES[p.type]||TYPES.easy).label+(p.distanceKm?" "+p.distanceKm+"km":"")+(p.pace?" "+p.pace+"/km":""):"なし"}）`,
     `距離 ${r.distanceKm??"?"}km／時間 ${fmtDur(r.durationSec)}／平均ペース ${fmtPace(r.paceSec)}/km${r.bestPaceSec?`／最高ペース ${fmtPace(r.bestPaceSec)}/km`:""}`,
-    `心拍 平均${r.avgHr??"?"}・最大${r.maxHr??"?"}${hrSuspicious(r)?"（手首計測の誤差の可能性あり）":""}／ケイデンス ${r.cadence??"?"}／ストライド ${r.strideCm??"?"}cm`,
+    `心拍 平均${r.avgHr??"?"}・最大${r.maxHr??"?"}${r.hrExclude?"（本人が集計から外した）":hrSuspicious(r)?"（手首計測の誤差の可能性あり）":""}／ケイデンス ${r.cadence??"?"}／ストライド ${r.strideCm??"?"}cm`,
     (r.splits||[]).length ? `km毎ペース：${r.splits.map(fmtPace).join(" ")}` : "",
     zTot ? `心拍ゾーン（Mi Fitness）：${ZONES.map(([k,l])=>`${l} ${fmtDur(z[k]||0)}（${Math.round((z[k]||0)/zTot*100)}%）`).join("、")}` : "",
     [...effectBits(r), r.calories?`活動 ${r.calories}kcal`:""].filter(Boolean).join("／"),
     missing.length ? `記録なし：${missing.join("・")}（推測で埋めないでください）` : "",
-    `体感強度 ${r.rpe??"未入力"}/10／疲労度 ${r.fatigue??"未入力"}/5／痛み・違和感 ${hasPain(r)?"あり":"なし"}${r.memo?`／メモ：${r.memo}`:""}`
+    `体感強度 ${r.rpe??"未入力"}/10／疲労度 ${r.fatigue??"未入力"}/5／痛み・違和感 ${hasPain(r)?`あり${r.painPart?`（${r.painPart}）`:""}`:"なし"}${r.memo?`／メモ：${r.memo}`:""}`,
+    extraBits(r).length ? `条件：${extraBits(r).join("／")}（気温は本人が測った値。時計の気温は使わない）` : ""
   ].filter(Boolean).join("\n");
 }
 function planList(days){
@@ -1646,6 +1707,7 @@ function mergeData(d){
   for(const [k,v] of Object.entries(d.weeks||{})){ if(!DB.weeks[k]) DB.weeks[k] = v; }
   for(const [k,v] of Object.entries(d.body||{})) DB.body[k] = {...(DB.body[k]||{}), ...v};
   for(const [k,v] of Object.entries(d.insights||{})) if(!DB.insights[k]) DB.insights[k] = v;
+  for(const [k,v] of Object.entries(d.shoes||{})) if(!DB.shoes[k]) DB.shoes[k] = v;
   if(d.profile && !DB.profile) DB.profile = d.profile;
   persist(); render();
   return Object.keys(DB.runs).length - before;
@@ -1653,7 +1715,7 @@ function mergeData(d){
 function importData(file){
   const fr = new FileReader();
   fr.onload = ()=>{ try{ const d = JSON.parse(fr.result); if(!d || typeof d.runs!=="object" || typeof d.plans!=="object") throw 0;
-    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, insights:d.insights||{}, deleted:d.deleted||{}, profile:d.profile||null, profileMtime:d.profileMtime??null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()};
+    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, insights:d.insights||{}, shoes:d.shoes||{}, deleted:d.deleted||{}, profile:d.profile||null, profileMtime:d.profileMtime??null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()};
     // 同期中は「読み込んだファイルにない記録」を削除扱いにしない（ほかの端末の記録を消さないため）。読み込んだ内容は送る
     if(window.RunSync) RunSync.adopt(DB);
     persist(true); render(); toast("データを読み込みました"); }
@@ -1794,6 +1856,20 @@ document.addEventListener("click", e=>{
   if(e.target.id==="syncBar"){ S.tab = "set"; render(); const el = $("syncSection"); if(el) el.scrollIntoView({block:"start"}); return; }
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
+  if(e.target.id==="shoeAdd"){
+    const name = $("shoeName").value.trim(); if(!name){ toast("シューズの名前を入れてください"); return; }
+    const id = `${logicalToday().replace(/-/g,"")}-${Date.now().toString(36)}`;
+    DB.shoes[id] = {name, startKm: num($("shoeStart").value) || 0, retired:false, addedAt: logicalToday()};
+    persist(); render(); toast("シューズを追加しました"); return;
+  }
+  { const b = e.target.closest("[data-shoe-retire],[data-shoe-del]");
+    if(b){
+      if(b.dataset.shoeRetire){ const sh = DB.shoes[b.dataset.shoeRetire]; if(sh){ sh.retired = !sh.retired; persist(); render(); } return; }
+      const id = b.dataset.shoeDel;
+      if(b.dataset.armed){ delete DB.shoes[id]; persist(); render(); toast("シューズを消しました（記録は残ります）"); }
+      else { b.dataset.armed = "1"; b.textContent = "もう一度押すと消えます"; }
+      return;
+    } }
   if(e.target.id==="profSave"){ DB.profile = $("profTxt").value.trim() || null; persist(); toast("プロフィールを保存しました"); return; }
   const t = e.target.closest("[data-fold],[data-old-weeks],[data-day],[data-edit-plan],[data-new-run],[data-run],[data-gen],[data-apply],[data-dismiss],[data-plan4],[data-goto-weeks],[data-ask],[data-paste],[data-cmp-toggle],[data-cmp-go],[data-similar],[data-close-sheet],[data-consult],[data-consult-run],[data-answer-paste],[data-insight-del],[data-body-day],[data-goto-bodyimport],[data-period],[data-consult-period],[data-consult-bweek],[data-old-bweeks],[data-page],[data-changes],.tab");
   if(!t) return;

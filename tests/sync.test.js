@@ -286,3 +286,25 @@ test("設定：リポジトリ名の形を確かめる", () => {
   assert.equal(S.configure("https://github.com/someone/runbook_data.git", "t"), null);
   assert.equal(S.status().repo, "someone/runbook_data");
 });
+
+/* ---------- シューズ（v2.22） ---------- */
+test("シューズ：追跡・年ごとのファイル・マージ・削除の印が、記録と同じように働く", () => {
+  S._reset();
+  const db = {...fresh(), shoes: {}};
+  S.initTracker(clone(db));
+  db.shoes["20261225-abc"] = {name: "テスト靴A", startKm: 12, retired: false, addedAt: "2026-12-25"};
+  assert.deepEqual(S.track(db, 1000), ["2026"]);
+  assert.equal(db.shoes["20261225-abc"].mtime, 1000);
+  assert.ok(S.sliceYear(db, "2026").shoes["20261225-abc"], "2026年のファイルに入る");
+  // 別の端末のデータにマージされる
+  const other = {...fresh(), shoes: {}};
+  S.mergeInto(other, S.sliceYear(db, "2026"));
+  assert.equal(other.shoes["20261225-abc"].name, "テスト靴A");
+  // 削除の印が付き、古いデータで復活しない
+  delete db.shoes["20261225-abc"];
+  S.track(db, 2000);
+  assert.equal(db.deleted["shoes/20261225-abc"], 2000);
+  const stale = {...fresh(), shoes: {"20261225-abc": {name: "テスト靴A", startKm: 12, mtime: 1000}}};
+  S.mergeInto(stale, S.sliceYear(db, "2026"));
+  assert.equal(stale.shoes["20261225-abc"], undefined);
+});
