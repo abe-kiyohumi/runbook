@@ -1,9 +1,10 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.22";
+const APP_VERSION = "2.23";
 /* 更新の内容（新しい順）。バージョンを上げたら、ここにも本人向けのやさしい言葉で足す。
    画面上部のバージョン（v2.19 など）を押すと出る */
 const CHANGELOG = [
+  ["2.23", "2026-12-25", ["目標レース（日にち・距離・目標タイム）を設定タブで登録できるようにしました。登録すると、レースまでの残り週数に合わせて「基礎期・強化期・仕上げ期・調整期・レース週・回復期」を週のまとめに出し、調整期とレース週は距離を自動で減らします", "ランの記録のタブに、3km・5km・10km・ハーフの自己ベストと、そこから計算した目標までの目安を出すようにしました（全力で走った記録ではないので、目安は遅めに出ます）", "目標レースと自己ベストを、AIへの相談文にも入れるようにしました"]],
   ["2.22", "2026-12-25", ["ランの記録に、天気・気温（自分で測った値）・履いたシューズ・補給（ジェルや水分）・痛みの部位を残せるようにしました", "心拍がおかしいと感じた回は、記録のなかで「心拍を集計から外す」を選べます", "シューズの走行距離を自動で足していき、買い替えの目安（500km）が近づくとお知らせします。設定タブで登録します", "週のまとめに、前の週と比べた距離の増え方（上限+10%）を出すようにしました"]],
   ["2.21", "2026-12-11", ["Gemini で、無料の枠では使えないモデルに当たって「上限に達しました」と出る問題を直しました。無料で使えるモデルを自動で探して切り替えます", "うまくいかなかったときに、Google からの説明も見られるようにしました"]],
   ["2.20", "2026-12-11", ["Gemini で「選んだモデルが見つかりませんでした」と出る問題を直しました。使えるモデルを自動で探して切り替えます"]],
@@ -297,6 +298,29 @@ function runCard(id,r){
     <div class="row" style="flex-wrap:wrap;gap:4px;margin-top:4px">${flags.join("")}</div></div></button>`;
 }
 
+/* 目標レースと自己ベスト（ランの記録のタブ）。目安のタイムは、最速の区間から計算した参考値 */
+function goalCard(){
+  const g = goalOf(), ph = RunRace.phaseOf(logicalToday(), g), pbs = RunRace.bestEfforts(DB.runs);
+  if(!g && !pbs.length) return "";
+  let html = `<div class="section"><div class="card"><b>目標レースと自己ベスト</b>`;
+  if(g && ph.hasGoal){
+    html += `<div class="num">${esc(g.name||g.distLabel)}（${esc(g.date.replace(/-/g,"/"))}）まで あと${ph.daysLeft}日${ph.weeksLeft!=null?`（残り${ph.weeksLeft}週）`:""}</div>
+      <div><span class="pill ok">${esc(ph.phase)}</span> <span class="small">${esc(ph.note)}</span></div>
+      <div class="small num">目標 ${esc(g.distLabel)} ${RunRace.fmtTime(g.goalSec)}（${RunRace.fmtPace(g.goalSec/g.distKm)}/km）</div>`;
+  } else if(g){
+    html += `<div class="small muted">登録した目標レース（${esc(g.date.replace(/-/g,"/"))}）は終わりました。次の目標は、設定タブで登録できます。</div>`;
+  }
+  if(pbs.length) html += `<div class="flabel">記録から拾った最速</div>`+pbs.map(x=>`<div class="row between small num"><span>${esc(x.label)}</span><b>${RunRace.fmtTime(x.sec)}</b><span class="muted">${esc(md(x.date))}・${esc(x.how)}</span></div>`).join("");
+  const goalKm = g && ph.hasGoal ? g.distKm : 21.0975;
+  const pred = RunRace.predict(pbs, goalKm);
+  if(pred){
+    const label = g && ph.hasGoal ? g.distLabel : "ハーフマラソン";
+    html += `<div class="small num" style="margin-top:6px">${esc(label)}の目安：${RunRace.fmtTime(pred.sec)}（${esc(pred.fromLabel)}の最速から計算）`;
+    if(g && ph.hasGoal){ const gp = RunRace.gap(g, pred); html += `<br>目標との差：${gp.diffSec>0?`目標より ${RunRace.fmtTime(gp.diffSec)} 遅い`:gp.diffSec<0?`目標より ${RunRace.fmtTime(-gp.diffSec)} 速い`:"目標と同じ"}（目安 ${RunRace.fmtPace(gp.predPace)}/km ・ 目標 ${RunRace.fmtPace(gp.goalPace)}/km）`; }
+    html += `</div><div class="small muted">全力で走った記録ではないので、今の実力より遅めに出ます。長い距離が増えると変わります。レースの結果を約束するものではありません。</div>`;
+  } else if(pbs.length) html += `<div class="small muted">3km以上のランが増えると、ハーフの目安タイムを出します。</div>`;
+  return html + `</div></div>`;
+}
 function renderLog(){
   const list = Object.entries(DB.runs).sort((a,b)=>String(b[1].date+b[1].startAt).localeCompare(String(a[1].date+a[1].startAt)));
   const total = list.reduce((a,[,r])=>a+(r.distanceKm||0),0);
@@ -306,7 +330,7 @@ function renderLog(){
     <div class="stat"><b class="num">${list.length}</b><span>回</span></div>
     <div class="stat"><b class="num">${r1(km28)}</b><span>直近4週 km</span></div>
     <div class="stat"><b class="num">${r1(total)}</b><span>累計 km</span></div></div></div>`;
-  return storeNote()+head+periodCard("run", "ランの記録")+(list.length>=2?trendsHtml(list):"")+insightsHtml()+logListHtml(list);
+  return storeNote()+head+goalCard()+periodCard("run", "ランの記録")+(list.length>=2?trendsHtml(list):"")+insightsHtml()+logListHtml(list);
 }
 /* Gemini のエラーの表示（説明＋Google からの説明（英語）を開いて見られる） */
 const gemErrHtml = e => `<div class="note bad small">${esc(e && e.message || String(e))}${e && e.detail ? `<details><summary>Google からの説明（英語）</summary><div class="num" style="word-break:break-all">${esc(String(e.detail).slice(0,600))}</div></details>` : ""}</div>`;
@@ -329,6 +353,17 @@ function geminiCard(){
     ${g.configured?`<button class="btn ghost" id="gemOff">この端末から API キーを消す</button>`:""}</div></div>`;
 }
 /* 設定タブ：記録そのもの以外（同期・相談用プロフィール・ヘルスケアの取り込み・バックアップ・データの引っ越し） */
+/* 目標レースの登録（プロフィールの「目標レース：…」の行を書き換える） */
+function raceCard(){
+  const g = goalOf();
+  return `<div class="section"><div class="card"><b>目標レース</b>
+    <div class="small muted">登録すると、レースまでの残り週数に合わせた練習の時期を週のまとめに出し、AIへの相談文にも入ります。保存すると、下のプロフィールの「目標レース：」の行が書き換わります。</div>
+    <div class="grid2"><div class="field"><label for="raceDate">レースの日</label><input type="date" id="raceDate" value="${esc(g?g.date:"")}"></div>
+    <div class="field"><label for="raceDist">距離</label><select id="raceDist">${RunRace.DISTANCES.map(d=>`<option${g&&g.distLabel===d.label?" selected":""}>${esc(d.label)}</option>`).join("")}</select></div>
+    <div class="field"><label for="raceTime">目標タイム（例 1:40:00）</label><input id="raceTime" value="${g?esc(RunRace.fmtTime(g.goalSec)):""}"></div>
+    <div class="field"><label for="raceName">大会の名前（任意）</label><input id="raceName" value="${esc(g?g.name:"")}"></div></div>
+    <div class="btns"><button class="btn ghost" id="raceSave">保存</button>${g?`<button class="btn ghost" id="raceClear">目標を消す</button>`:""}</div></div></div>`;
+}
 function shoeCard(){
   const rows = shoeList().map(sh=>{ const km = shoeKm(sh.id), warn = !sh.retired && km>=SHOE_WARN_KM;
     return `<div class="row between" style="gap:8px;align-items:center"><div><b>${esc(sh.name)}</b>${sh.retired?` <span class="pill">引退</span>`:""}${warn?` <span class="pill warn">買い替えの目安</span>`:""}<div class="small muted num">${r1(km)} km</div></div>
@@ -355,7 +390,7 @@ function renderSettings(){
     <label class="btn ghost" for="biShot" style="text-align:center">「データの比較」画面のスクショから読み取る<input type="file" id="biShot" accept="image/*" multiple hidden></label>
     <div class="small muted">INSMART Health の「データの比較」画面（2回分の測定が左右に並ぶ一覧）のスクショを選ぶと、全項目を読み取ります。何枚でも選べます。読み取ったあと、測定ごとに記録するかどうかを選べます。</div>
     <label class="btn ghost" for="biFile" style="text-align:center">書き出しファイルを選んで取り込む<input type="file" id="biFile" accept=".csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label></div></div>`;
-  const shoes = shoeCard();
+  const shoes = raceCard() + shoeCard();
   const backup = (window.RunSync ? syncCard() : "") + (window.RunGemini ? geminiCard() : "") + shoes + prof + hk + bi + `<div class="section"><div class="card"><b>バックアップ</b>
     <div class="small muted">${window.RunSync && RunSync.status().configured ? "データはこの端末と GitHub（非公開）に保存されています。" : "データはこのスマホの中だけに保存されています。"}機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</div>
     <div class="btns"><button class="btn ghost" id="exportBtn">データを書き出す</button><label class="btn ghost" for="importFile" style="text-align:center">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div></div></div>
@@ -1173,7 +1208,7 @@ function buildWeeksUp(mon){ let n = 0; for(let i=0;i<4;i++){ const a = weekStats
 
 /* build one week's plan from a target distance */
 function buildWeek(mon, targetKm, opts){
-  const {km4, longest, easy, painRest} = opts;
+  const {km4, longest, easy, painRest, easyOnly} = opts;
   const days = d => addDays(mon,d);
   if(painRest) return [];
   targetKm = Math.max(0, targetKm);
@@ -1191,6 +1226,7 @@ function buildWeek(mon, targetKm, opts){
       km = Math.min(km, r05(Math.max(longest,3)+2));
     }
     if(thresholdOK && d===3) type = "threshold";
+    if(easyOnly && POINT.has(type)) type = "easy";                  // レース後の回復期は、ポイント練習を入れない
     // 時間の上限：平日60分・週末90分（遅い側のペースで計算）
     const cap = (d>=5 ? 90 : 60)*60/easy[1];
     km = Math.max(1.5, Math.min(km, Math.floor(cap*2)/2));
@@ -1245,7 +1281,22 @@ function analyzeWeek(mon){
   else if(st.planRuns && st.doneDays/st.planRuns < 0.5){ target = Math.min(base*1.1, Math.max(st.km, prev.km)); reason = `予定の実施が少なかったため、来週は今週並みの${r1(r05(target))}kmにします。`; }
   else { target = base*1.1; reason = `今週${r1(base)}kmに対して+10%以内の${r1(r05(Math.min(target,base*1.1)))}km以内に収めます。`; }
   target = r05(Math.min(target, base*1.1));
-  const reduce = pain || highFat.length>=2 || easyHard.length>=2 || ups>=3;
+  // 練習の時期（来週）：調整期は通常の約70%、レース週は約50%に。回復期はイージーだけ
+  const phNext = RunRace.phaseOf(nextMon, goalOf());
+  const phFactor = RunRace.VOLUME_FACTOR[phNext.phase];
+  let phaseCut = false;
+  if(phFactor && !pain){
+    const normal = Math.max(...[0,1,2,3].map(i=>weekStats(addDays(mon,-7*i)).km));
+    const cap = r05(normal*phFactor);
+    if(cap < target){ target = cap; phaseCut = true; reason = `来週は${phNext.phase}のため、通常の週（${r1(normal)}km）の約${Math.round(phFactor*100)}%の${r1(cap)}kmにします。`; }
+  }
+  const easyOnlyNext = RunRace.EASY_ONLY.has(phNext.phase);
+  if(phNext.hasGoal && phNext.phase!=="基礎期") dataNotes.push(`来週は${phNext.phase}${phNext.weeksLeft!=null?`（レースまで残り${phNext.weeksLeft}週）`:""}です。${phNext.note}`);
+  { // 残り週数に対して距離が足りないときは、目標の見直しも選択肢
+    const g = goalOf();
+    if(g && phNext.weeksLeft!=null && phNext.weeksLeft<=8 && g.distKm>=21 && longest<10) dataNotes.push(`レースまで残り${phNext.weeksLeft}週で、直近3週のロングは最長${r1(longest)}kmです。目標タイムの見直しも選択肢です（目標を下げるのは失敗ではありません）。`);
+  }
+  const reduce = pain || highFat.length>=2 || easyHard.length>=2 || ups>=3 || phaseCut;
   if(easyCalm.length>=3 && !easyHard.length) reason += " イージーは余裕が出てきていますが、距離を伸ばす週なのでペースは据え置きます。";
   // 来週の現在の予定と比較
   const curNext = nextDays.map(d=>DB.plans[d]).filter(p=>p && p.type!=="rest");
@@ -1255,9 +1306,9 @@ function analyzeWeek(mon){
   // 量を落とす週は、今の予定より増やす提案はしない
   if(reduce && curKm > 0 && curKm < target){ target = r05(curKm); reason += ` 来週の予定（${r1(curKm)}km）はすでにそれ以下なので、距離はそのままにします。`; }
   const lowOK = reduce ? 0 : target*0.8;
-  const fine = !pain && curNext.length && curKm <= target+0.05 && curKm >= lowOK && !needsPace && curNext.filter(p=>POINT.has(p.type)).length <= (km4>=60?2:1);
+  const fine = !pain && curNext.length && curKm <= target+0.05 && curKm >= lowOK && !needsPace && curNext.filter(p=>POINT.has(p.type)).length <= (km4>=60?2:1) && !(easyOnlyNext && curNext.some(p=>POINT.has(p.type)));
   if(!fine){
-    const built = buildWeek(nextMon, target, {km4, longest, easy, painRest:pain});
+    const built = buildWeek(nextMon, target, {km4, longest, easy, painRest:pain, easyOnly:easyOnlyNext});
     const builtMap = Object.fromEntries(built.map(p=>[p.date,p]));
     nextDays.forEach(d=>{
       const cur = DB.plans[d], nw = builtMap[d];
@@ -1271,7 +1322,7 @@ function analyzeWeek(mon){
     st.km ? `${r1(st.km)}km・${st.runs.length}回。この調子で少しずつ` : "走れなかった週。来週は軽めから再開";
   const runDays = Math.max(2, proposals.filter(p=>p.action==="set").length || curNext.length);
   return {
-    weekStart: mon, declaration: `今週：【基礎期／週4日型／レースまで残り：未定】`,
+    weekStart: mon, declaration: declOf(mon),
     headline, dataNotes, good: good.slice(0,3), change: change.slice(0,3), painAlert: pain,
     proposalReason: reason, proposals, proposalStatus: proposals.length ? "pending" : "none",
     generatedAt: jstNowText(), runDays
@@ -1310,11 +1361,15 @@ function plan4(){
   const km4 = km4Before(cur), longest = longestBefore(cur);
   const easy = easyPaceRange();
   const factors = [1.1, 1.1*1.1, 1.1*1.1*1.1, 1.1*1.1*0.95];
-  const weeks = factors.map((f,i)=>{ const mon = addDays(start,7*i); return {mon, items: buildWeek(mon, r05(base*f), {km4, longest: longest + 2*Math.min(i,2), easy})}; });
+  const weeks = factors.map((f,i)=>{
+    const mon = addDays(start,7*i), ph = RunRace.phaseOf(mon, goalOf()), fac = RunRace.VOLUME_FACTOR[ph.phase];
+    let km = r05(base*f); if(fac) km = Math.min(km, r05(base*fac));        // 調整期・レース週は距離を減らす
+    return {mon, ph, items: buildWeek(mon, km, {km4, longest: longest + 2*Math.min(i,2), easy, easyOnly:RunRace.EASY_ONLY.has(ph.phase)})};
+  });
   const items = weeks.flatMap(w=>w.items);
-  let html = `<div class="decl">今週：【基礎期／週4日型／レースまで残り：未定】</div>
+  let html = `<div class="decl">${esc(declOf(start))}</div>
     <p class="small">今週の基準${r1(base)}kmから、週+10%以内で3週伸ばし、4週目は回復週として少し落とします。${km4<60?"直近4週が60km未満なので、ポイント練習は週1回まで（量が少ないうちはイージーのみ）です。":""}</p><div class="card">`;
-  weeks.forEach(w=>{ const km = w.items.reduce((a,x)=>a+x.distanceKm,0); html += `<div class="flabel num" style="margin-top:4px">${md(w.mon)}週　計 ${r1(km)} km</div>`;
+  weeks.forEach(w=>{ const km = w.items.reduce((a,x)=>a+x.distanceKm,0); html += `<div class="flabel num" style="margin-top:4px">${md(w.mon)}週　計 ${r1(km)} km${goalOf()?`　${esc(w.ph.phase)}`:""}</div>`;
     w.items.forEach(p=>{ const t = TYPES[p.type]; html += `<div class="row"><span class="num" style="width:62px;font-weight:700">${mdw(p.date)}</span><span class="tag ${t.cls}">${t.label}</span><span class="num small">${p.distanceKm}km ${esc(p.pace)}</span></div>`; }); });
   html += `</div><p class="small muted">反映すると、この4週間の今ある予定はこの案に置き換わります。ペースは記録が少ないうちは推定です。</p><div class="btns"><button class="btn primary" id="p4apply">カレンダーに反映</button><button class="btn ghost" id="p4close">閉じる</button></div>`;
   openSheet(`<h3>4週間の予定案</h3>${html}`, ()=>{
@@ -1334,6 +1389,17 @@ const DEFAULT_PROFILE = `20代。故障・痛みなし、持病なし。
 計測：Xiaomi Smart Band 10（手首の光学式心拍）、アプリはMi Fitness。
 自己ベスト：なし（中学時代の1500m 5:08）。`;
 const getProfile = () => DB.profile || DEFAULT_PROFILE;
+/* 目標レース（プロフィールの1行）と今の時期。計算は race.js */
+const goalOf = () => RunRace.parseGoal(getProfile());
+const declOf = day => { const ph = RunRace.phaseOf(day, goalOf()); return `今週：【${ph.phase}／週4日型／レースまで残り${ph.weeksLeft!=null?ph.weeksLeft+"週":"：未定"}】`; };
+function raceContextText(day){
+  const g = goalOf(), ph = RunRace.phaseOf(day, g), pbs = RunRace.bestEfforts(DB.runs);
+  const lines = [];
+  if(g && ph.hasGoal) lines.push(`目標：${g.date} ${g.distLabel} ${RunRace.fmtTime(g.goalSec)}（目標ペース ${RunRace.fmtPace(g.goalSec/g.distKm)}/km）${g.name?`「${g.name}」`:""}`);
+  lines.push(`今の時期：${ph.phase}${ph.weeksLeft!=null?`（レースまで残り${ph.weeksLeft}週）`:ph.phase==="回復期"?"（レース後2週）":"（レース日は未定）"}。${ph.note}`);
+  if(pbs.length) lines.push(`記録から自動で拾った最速（全力で走った記録とは限りません）：${pbs.map(x=>`${x.label} ${RunRace.fmtTime(x.sec)}`).join("／")}`);
+  return `【目標レースと今の時期】\n${lines.join("\n")}`;
+}
 
 function runDetail(r){
   const p = DB.plans[r.date];
@@ -1433,7 +1499,7 @@ function buildConsult(o){
   const planDays = consultPlanDays(o, t);
   const parts = [`あなたは市民ランナーのランニングコーチです。下のデータをもとに答えてください。${ask}`,
     `【ランナー】\n${getProfile()}`,
-    `【守ってほしいルール】\n${SAFETY_RULES}`];
+    `【守ってほしいルール】\n${SAFETY_RULES}`, raceContextText(ctxTo)];
   let head = `【対象】${t.title}`;
   if(o.scope==="week"){ const st = weekStats(o.mon); head += `\n合計 ${r1(st.km)}km／${st.runs.length}回／平均ペース ${fmtPace(st.avgPace)}/km／平均心拍 ${st.avgHr?Math.round(st.avgHr):"—"}\n予定 ${r1(st.planKm)}km、予定日の実施 ${st.doneDays}/${st.planRuns}回\n\n【この週の予定】\n${planList(st.days)}`; }
   else if(t.entries.length > 1){ const km = t.entries.reduce((a,[,r])=>a+(r.distanceKm||0),0); head += `\n${t.entries.length}回／合計 ${r1(km)}km`; }
@@ -1856,6 +1922,14 @@ document.addEventListener("click", e=>{
   if(e.target.id==="syncBar"){ S.tab = "set"; render(); const el = $("syncSection"); if(el) el.scrollIntoView({block:"start"}); return; }
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
+  if(e.target.id==="raceSave"){
+    const date = $("raceDate").value, sec = RunRace.parseTime($("raceTime").value);
+    if(!RunRace.validDate(date)){ toast("レースの日を入れてください"); return; }
+    if(sec==null){ toast("目標タイムを「1:40:00」のように入れてください"); return; }
+    DB.profile = RunRace.setGoalLine(getProfile(), {date, distLabel:$("raceDist").value, goalSec:sec, name:$("raceName").value.trim()});
+    persist(); render(); toast("目標レースを保存しました"); return;
+  }
+  if(e.target.id==="raceClear"){ DB.profile = RunRace.setGoalLine(getProfile(), null) || null; persist(); render(); toast("目標レースを消しました"); return; }
   if(e.target.id==="shoeAdd"){
     const name = $("shoeName").value.trim(); if(!name){ toast("シューズの名前を入れてください"); return; }
     const id = `${logicalToday().replace(/-/g,"")}-${Date.now().toString(36)}`;
