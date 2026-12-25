@@ -1,9 +1,10 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.24";
+const APP_VERSION = "2.25";
 /* 更新の内容（新しい順）。バージョンを上げたら、ここにも本人向けのやさしい言葉で足す。
    画面上部のバージョン（v2.19 など）を押すと出る */
 const CHANGELOG = [
+  ["2.25", "2026-12-25", ["4週間の予定案を、週ごとにカレンダーへ追加できるようにしました（「この週をカレンダーに追加」）。追加した週だけが置き換わり、ほかの週の予定はそのままです。続けて別の週も追加できます。4週まとめて追加するボタンも残しています"]],
   ["2.24", "2026-12-25", ["画面上部に「食事」のページを追加しました。食事を、朝食・昼食・夕食・間食・補給に分けて、品目ごとのエネルギー・たんぱく質・脂質・炭水化物・食物繊維・食塩相当量で記録できます", "食事の写真を選ぶと、Gemini（設定で API キーを入れたとき）が品目と栄養を推定します。ChatGPT などに頼む文章をコピーして、回答を貼り付ける方法もあります。推定値は、確認して直してから保存します（写真は保存しません）", "食事のカレンダー・週のまとめ（朝・昼・夕がそろった日の平均とたんぱく質・脂質・炭水化物の割合）・記録の一覧を見られます。ランの週のまとめと AI への相談文にも、食事の傾向を入れます", "食事の数字は事実として並べるだけで、目標や「摂りすぎ」の判定はしません"]],
   ["2.23", "2026-12-25", ["目標レース（日にち・距離・目標タイム）を設定タブで登録できるようにしました。登録すると、レースまでの残り週数に合わせて「基礎期・強化期・仕上げ期・調整期・レース週・回復期」を週のまとめに出し、調整期とレース週は距離を自動で減らします", "ランの記録のタブに、3km・5km・10km・ハーフの自己ベストと、そこから計算した目標までの目安を出すようにしました（全力で走った記録ではないので、目安は遅めに出ます）", "目標レースと自己ベストを、AIへの相談文にも入れるようにしました"]],
   ["2.22", "2026-12-25", ["ランの記録に、天気・気温（自分で測った値）・履いたシューズ・補給（ジェルや水分）・痛みの部位を残せるようにしました", "心拍がおかしいと感じた回は、記録のなかで「心拍を集計から外す」を選べます", "シューズの走行距離を自動で足していき、買い替えの目安（500km）が近づくとお知らせします。設定タブで登録します", "週のまとめに、前の週と比べた距離の増え方（上限+10%）を出すようにしました"]],
@@ -864,7 +865,7 @@ function renderWeeks(){
   const list = S.oldWeeks ? all : all.filter(k=>k>=prev);
   const older = all.length - all.filter(k=>k>=prev).length;
   const moreBtn = older ? `<button class="btn ghost" data-old-weeks="1">${S.oldWeeks ? "過去の週を閉じる" : `過去の週を見る（${older}週）`}</button>` : "";
-  const planCard = `<div class="card"><div><b>これから4週間の予定</b><div class="small muted">記録とルール（週+10%以内など）から、来週月曜からの予定案を作ります</div></div>
+  const planCard = `<div class="card"><div><b>これから4週間の予定</b><div class="small muted">記録とルール（週+10%以内など）から、来週月曜からの予定案を作ります。週ごとにカレンダーへ追加できます</div></div>
     <button class="btn ghost" data-plan4="1">予定案を作る</button></div>`;
   return storeNote()+`<div class="section">${planCard}${list.map(weekCard).join("")}${moreBtn}</div>
     <p class="small muted" style="margin-top:14px">月曜の朝5時を過ぎてからアプリを開くと、前の週（月〜日）のまとめと来週の予定の変更候補が自動で作られます。朝5時までのランは前日の記録として扱います。</p>`;
@@ -1580,15 +1581,24 @@ function plan4(){
   const items = weeks.flatMap(w=>w.items);
   let html = `<div class="decl">${esc(declOf(start))}</div>
     <p class="small">今週の基準${r1(base)}kmから、週+10%以内で3週伸ばし、4週目は回復週として少し落とします。${km4<60?"直近4週が60km未満なので、ポイント練習は週1回まで（量が少ないうちはイージーのみ）です。":""}</p><div class="card">`;
-  weeks.forEach(w=>{ const km = w.items.reduce((a,x)=>a+x.distanceKm,0); html += `<div class="flabel num" style="margin-top:4px">${md(w.mon)}週　計 ${r1(km)} km${goalOf()?`　${esc(w.ph.phase)}`:""}</div>`;
-    w.items.forEach(p=>{ const t = TYPES[p.type]; html += `<div class="row"><span class="num" style="width:62px;font-weight:700">${mdw(p.date)}</span><span class="tag ${t.cls}">${t.label}</span><span class="num small">${p.distanceKm}km ${esc(p.pace)}</span></div>`; }); });
-  html += `</div><p class="small muted">反映すると、この4週間の今ある予定はこの案に置き換わります。ペースは記録が少ないうちは推定です。</p><div class="btns"><button class="btn primary" id="p4apply">カレンダーに反映</button><button class="btn ghost" id="p4close">閉じる</button></div>`;
+  const weekDays = mon => Array.from({length:7},(_,i)=>addDays(mon,i));
+  const existN = mon => weekDays(mon).filter(d=>DB.plans[d] && DB.plans[d].type!=="rest").length;
+  weeks.forEach((w,i)=>{ const km = w.items.reduce((a,x)=>a+x.distanceKm,0), n = existN(w.mon); html += `<div class="flabel num" style="margin-top:4px">${md(w.mon)}週　計 ${r1(km)} km${goalOf()?`　${esc(w.ph.phase)}`:""}</div>`;
+    w.items.forEach(p=>{ const t = TYPES[p.type]; html += `<div class="row"><span class="num" style="width:62px;font-weight:700">${mdw(p.date)}</span><span class="tag ${t.cls}">${t.label}</span><span class="num small">${p.distanceKm}km ${esc(p.pace)}</span></div>`; });
+    html += `<div class="btns"><button class="btn ghost" data-p4w="${i}" id="p4w${i}">この週をカレンダーに追加</button></div><div class="small muted" id="p4n${i}">${n?`この週の今ある予定${n}件は、この案に置き換わります。`:"この週にはまだ予定がありません。"}</div>`; });
+  html += `</div><p class="small muted">週ごとに追加できます。後の週ほど、前の週を走った前提の距離です。ペースは記録が少ないうちは推定です。</p><div class="btns"><button class="btn primary" id="p4apply">4週すべてを追加</button><button class="btn ghost" id="p4close">閉じる</button></div>`;
   openSheet(`<h3>4週間の予定案</h3>${html}`, ()=>{
     $("p4close").onclick = closeSheet;
+    const putWeek = w => { weekDays(w.mon).forEach(d=>delete DB.plans[d]);
+      w.items.forEach(p=>DB.plans[p.date] = {date:p.date,type:p.type,distanceKm:p.distanceKm,durationMin:null,pace:p.pace,note:p.note,source:"auto",updatedAt:jstNowText()}); };
+    document.querySelectorAll("[data-p4w]").forEach(b=>{ b.onclick = ()=>{
+      const i = +b.dataset.p4w; putWeek(weeks[i]); persist();
+      b.disabled = true; b.textContent = "追加しました"; const n = $("p4n"+i); if(n) n.textContent = "カレンダーに入れました。ほかの週も続けて追加できます。";
+      const f = fromKey(weeks[i].mon); S.view={y:f.getUTCFullYear(),m:f.getUTCMonth()}; S.sel=weeks[i].mon; render(); toast(md(weeks[i].mon)+"週を追加しました");
+    }; });
     $("p4apply").onclick = ()=>{
-      for(let i=0;i<28;i++){ const d = addDays(start,i); delete DB.plans[d]; }
-      items.forEach(p=>DB.plans[p.date] = {date:p.date,type:p.type,distanceKm:p.distanceKm,durationMin:null,pace:p.pace,note:p.note,source:"auto",updatedAt:jstNowText()});
-      persist(); closeSheet(); S.tab="cal"; const f = fromKey(start); S.view={y:f.getUTCFullYear(),m:f.getUTCMonth()}; S.sel=start; render(); toast("予定を反映しました");
+      weeks.forEach(putWeek);
+      persist(); closeSheet(); S.tab="cal"; const f = fromKey(start); S.view={y:f.getUTCFullYear(),m:f.getUTCMonth()}; S.sel=start; render(); toast("4週間の予定を追加しました");
     };
   });
 }
