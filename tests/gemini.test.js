@@ -28,6 +28,12 @@ test("送る内容：それまでのやりとりを順に入れる", () => {
   const r = G.buildRequest([{role: "user", text: "相談"}, {role: "model", text: "回答"}, {role: "user", text: "続き"}]);
   assert.deepEqual(r.contents.map(c => [c.role, c.parts[0].text]), [["user", "相談"], ["model", "回答"], ["user", "続き"]]);
 });
+test("送る内容：画像は文章の前に付き、JSONで答えてもらう設定ができる", () => {
+  const r = G.buildRequest([{role: "user", text: "推定して", images: [{mime: "image/jpeg", data: "AAAA"}]}], {json: true});
+  assert.deepEqual(r.contents[0].parts, [{inlineData: {mimeType: "image/jpeg", data: "AAAA"}}, {text: "推定して"}]);
+  assert.equal(r.generationConfig.responseMimeType, "application/json");
+  assert.equal(G.buildRequest([{role: "user", text: "a"}]).generationConfig.responseMimeType, undefined);
+});
 test("返ってきた内容：回答の文字・途中で切れた・止められた", () => {
   assert.deepEqual(G.parseResponse({candidates: [{content: {parts: [{text: "a"}, {text: "b"}]}, finishReason: "STOP"}]}), {text: "ab", cut: false});
   assert.equal(G.parseResponse({candidates: [{content: {parts: [{text: "a"}]}, finishReason: "MAX_TOKENS"}]}).cut, true);

@@ -1,9 +1,10 @@
 /* ランニング手帳 — standalone version. All data stays on this phone (localStorage). No AI service is used. */
 "use strict";
-const APP_VERSION = "2.23";
+const APP_VERSION = "2.24";
 /* 更新の内容（新しい順）。バージョンを上げたら、ここにも本人向けのやさしい言葉で足す。
    画面上部のバージョン（v2.19 など）を押すと出る */
 const CHANGELOG = [
+  ["2.24", "2026-12-25", ["画面上部に「食事」のページを追加しました。食事を、朝食・昼食・夕食・間食・補給に分けて、品目ごとのエネルギー・たんぱく質・脂質・炭水化物・食物繊維・食塩相当量で記録できます", "食事の写真を選ぶと、Gemini（設定で API キーを入れたとき）が品目と栄養を推定します。ChatGPT などに頼む文章をコピーして、回答を貼り付ける方法もあります。推定値は、確認して直してから保存します（写真は保存しません）", "食事のカレンダー・週のまとめ（朝・昼・夕がそろった日の平均とたんぱく質・脂質・炭水化物の割合）・記録の一覧を見られます。ランの週のまとめと AI への相談文にも、食事の傾向を入れます", "食事の数字は事実として並べるだけで、目標や「摂りすぎ」の判定はしません"]],
   ["2.23", "2026-12-25", ["目標レース（日にち・距離・目標タイム）を設定タブで登録できるようにしました。登録すると、レースまでの残り週数に合わせて「基礎期・強化期・仕上げ期・調整期・レース週・回復期」を週のまとめに出し、調整期とレース週は距離を自動で減らします", "ランの記録のタブに、3km・5km・10km・ハーフの自己ベストと、そこから計算した目標までの目安を出すようにしました（全力で走った記録ではないので、目安は遅めに出ます）", "目標レースと自己ベストを、AIへの相談文にも入れるようにしました"]],
   ["2.22", "2026-12-25", ["ランの記録に、天気・気温（自分で測った値）・履いたシューズ・補給（ジェルや水分）・痛みの部位を残せるようにしました", "心拍がおかしいと感じた回は、記録のなかで「心拍を集計から外す」を選べます", "シューズの走行距離を自動で足していき、買い替えの目安（500km）が近づくとお知らせします。設定タブで登録します", "週のまとめに、前の週と比べた距離の増え方（上限+10%）を出すようにしました"]],
   ["2.21", "2026-12-11", ["Gemini で、無料の枠では使えないモデルに当たって「上限に達しました」と出る問題を直しました。無料で使えるモデルを自動で探して切り替えます", "うまくいかなかったときに、Google からの説明も見られるようにしました"]],
@@ -91,6 +92,7 @@ if(!DB){
 }
 if(!DB.body) DB.body = {};
 if(!DB.shoes) DB.shoes = {}; // シューズ（キーは登録日から始まる id）
+if(!DB.meals) DB.meals = {}; // 食事（キーは日付から始まる id）
 if(!DB.insights) DB.insights = {}; // AIの成長メモ（キーは保存した日時）
 if(!DB.deleted) DB.deleted = {};
 /* 保存。fromSync=true は同期で取り込んだ内容の保存（この端末での変更として数えない） */
@@ -114,8 +116,9 @@ if(!UI.folded) UI.folded = {};
 const saveUI = () => { try{ localStorage.setItem(UI_KEY, JSON.stringify(UI)); }catch(e){} };
 { const t = fromKey(logicalToday()); S.view = {y:t.getUTCFullYear(), m:t.getUTCMonth()}; }
 /* 見るページ：run（ランニング）か body（体）。それぞれにカレンダー・週のまとめ・記録がある。この端末に覚える */
-S.page = UI.page==="body" ? "body" : "run";
+S.page = UI.page==="body" ? "body" : UI.page==="meal" ? "meal" : "run";
 const isBody = () => S.page==="body";
+const isMeal = () => S.page==="meal";
 
 const runsOn = k => Object.entries(DB.runs).filter(([,r])=>r.date===k).sort((a,b)=>String(a[1].startAt).localeCompare(String(b[1].startAt)));
 function weekStats(mon){
@@ -202,16 +205,17 @@ function render(){
   $("verLabel").classList.toggle("new", UI.seenVer !== APP_VERSION); // まだ更新の内容を見ていない
   $("verLabel").setAttribute("aria-label", `バージョン ${APP_VERSION}。押すと更新の内容を見られます`);
   $("fab").hidden = !!S.cmp || S.tab==="set"; // 比べる記録を選んでいる間と設定タブでは隠す
-  $("fab").setAttribute("aria-label", isBody() ? "体の記録を入れる" : "ランを記録");
+  $("fab").setAttribute("aria-label", isBody() ? "体の記録を入れる" : isMeal() ? "食事を記録" : "ランを記録");
   $("pageSw").hidden = S.tab==="set"; // 設定は2つのページで共通
   document.querySelectorAll("#pageSw [data-page]").forEach(b=>b.setAttribute("aria-selected", b.dataset.page===S.page));
   document.body.classList.toggle("page-body", isBody());
+  document.body.classList.toggle("page-meal", isMeal());
   if(S.cmp) $("toTop").hidden = true;
   const main = $("main");
-  if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = isBody() ? renderBodyCal() : renderCal(); }
-  else if(S.tab==="weeks"){ $("monthLabel").textContent = isBody() ? "体の週のまとめ" : "週のまとめ"; main.innerHTML = isBody() ? renderBodyWeeks() : renderWeeks(); }
+  if(S.tab==="cal"){ $("monthLabel").innerHTML = `${S.view.m+1}月<small class="num">${S.view.y}</small>`; main.innerHTML = isBody() ? renderBodyCal() : isMeal() ? renderMealCal() : renderCal(); }
+  else if(S.tab==="weeks"){ $("monthLabel").textContent = isBody() ? "体の週のまとめ" : isMeal() ? "食事の週のまとめ" : "週のまとめ"; main.innerHTML = isBody() ? renderBodyWeeks() : isMeal() ? renderMealWeeks() : renderWeeks(); }
   else if(S.tab==="set"){ $("monthLabel").textContent = "設定"; main.innerHTML = renderSettings(); }
-  else { $("monthLabel").textContent = isBody() ? "体の記録" : "ランの記録"; main.innerHTML = isBody() ? renderBodyLog() : renderLog(); }
+  else { $("monthLabel").textContent = isBody() ? "体の記録" : isMeal() ? "食事の記録" : "ランの記録"; main.innerHTML = isBody() ? renderBodyLog() : isMeal() ? renderMealLog() : renderLog(); }
   updateSyncBar();
 }
 const storeNote = () => storageOK ? "" : `<div class="note bad" style="margin-top:12px">この端末に保存できませんでした。プライベートブラウズを切るか、空き容量を確認してください。</div>`;
@@ -886,7 +890,7 @@ function weekCard(mon){
       const pk = weekStats(addDays(mon,-7)).km; if(!(pk>0 && st.km>0)) return "";
       const over = st.km > pk*1.1+0.05; if(isCur && !over) return "";
       const pct = Math.round((st.km/pk-1)*100);
-      return `<div class="small num ${over?"":"muted"}"${over?` style="color:var(--bad);font-weight:700"`:""}>前週 ${r1(pk)}km → ${pct>0?"+":pct<0?"−":"±"}${Math.abs(pct)}%${over?"（上限の+10%を超えています。次の週は増やさず、回復週にしてください）":"（上限の+10%以内）"}</div>`; })()}${(()=>{ const b = bodyWeek(mon); const bits = [b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}`;
+      return `<div class="small num ${over?"":"muted"}"${over?` style="color:var(--bad);font-weight:700"`:""}>前週 ${r1(pk)}km → ${pct>0?"+":pct<0?"−":"±"}${Math.abs(pct)}%${over?"（上限の+10%を超えています。次の週は増やさず、回復週にしてください）":"（上限の+10%以内）"}</div>`; })()}${(()=>{ const b = bodyWeek(mon); const bits = [b.restingHr!=null?`安静時心拍 平均${Math.round(b.restingHr)}`:"", b.sleepMin!=null?`睡眠 平均${fmtSleep(b.sleepMin)}`:""].filter(Boolean); return bits.length?`<div class="small muted num">${bits.join(" ・ ")}</div>`:""; })()}${(()=>{ const f = mealWeekStats(mon); return f.completeDays ? `<div class="small muted num">食事（推定）：朝・昼・夕がそろった${f.completeDays}日の平均 ${Math.round(f.avg.kcal)}kcal${f.share?`（たんぱく質${f.share.protein}%・脂質${f.share.fat}%・炭水化物${f.share.carb}%）`:""}</div>` : ""; })()}`;
   let body = "";
   if(w){
     body = `${w.declaration?`<div class="decl">${esc(w.declaration)}</div>`:""}
@@ -919,6 +923,213 @@ function proposalsHtml(mon,w){
   const actions = status==="applied" ? `<span class="pill ok">予定に反映済み</span>` : status==="dismissed" ? `<span class="pill">見送り</span>` :
     `<div class="btns"><button class="btn primary" data-apply="${mon}">この内容で予定を変更</button><button class="btn ghost" data-dismiss="${mon}">見送る</button></div>`;
   return `<div><div class="flabel">来週の予定の変更候補</div>${w.proposalReason?`<div class="small" style="margin:4px 0">${esc(w.proposalReason)}</div>`:""}<div>${rows}</div></div>${actions}`;
+}
+
+/* ---------- 食事（food.js で計算。数字はすべて推定。目標や「摂りすぎ」の判定はしない） ---------- */
+const mealsOn = k => Object.entries(DB.meals||{}).filter(([,m])=>m.date===k).sort((a,b)=>String(a[1].time||"99:99").localeCompare(String(b[1].time||"99:99")) || String(a[1].createdAt||"").localeCompare(String(b[1].createdAt||"")));
+const mealDay = k => RunFood.dayTotals(mealsOn(k).map(([,m])=>m));
+function mealWeekStats(mon){
+  const days = [...Array(7)].map((_,i)=>addDays(mon,i));
+  return RunFood.weekStats(Object.fromEntries(days.map(d=>[d, mealsOn(d).map(([,m])=>m)])), days);
+}
+const MEAL_SHORT = {kcal:"kcal", protein:"たんぱく質 g", fat:"脂質 g", carb:"炭水化物 g", fiber:"食物繊維 g", salt:"食塩 g"};
+const mealNums = t => `${RunFood.fmtKcal(t.kcal)}kcal` + (t.has.protein||t.has.fat||t.has.carb ? `・P ${r1(t.protein)}／F ${r1(t.fat)}／C ${r1(t.carb)}g` : "");
+const mealNote = `<p class="small muted" style="margin-top:14px">食事の数字は、写真や記憶からの推定です。量・油・調味料で大きく変わるので、1日や1食の数字で判断せず、傾向として見てください。目標や「摂りすぎ」の判定はしません。週は月曜始まり、朝5時より前の食事は前日に入れてください。</p>`;
+
+function renderMealCal(){
+  const {y,m} = S.view;
+  const first = key(new Date(Date.UTC(y,m,1))), last = key(new Date(Date.UTC(y,m+1,0)));
+  let k = mondayOf(first); const end = addDays(mondayOf(last),6), today = logicalToday();
+  let cells = "";
+  while(k <= end){
+    const d = fromKey(k), wd = dow(k), t = mealDay(k);
+    const cls = ["cell", d.getUTCMonth()!==m?"out":"", wd===5?"sat":"", wd===6?"sun":"", HOLIDAYS.has(k)?"hol":"", k===today?"today":"", k===S.sel?"sel":""].join(" ");
+    let chips = "";
+    if(t.meals) chips += t.complete && t.has.kcal ? `<span class="chip mealc num">${Math.round(t.kcal)}</span>` : `<span class="chip mealc part num">${t.meals}食</span>`;
+    if(runsOn(k).length) chips += `<span class="chip runmini" aria-label="ランあり">走</span>`;
+    cells += `<button class="cell ${cls}" data-day="${k}" aria-label="${mdw(k)}"><span class="d num">${d.getUTCDate()}</span>${chips}</button>`;
+    k = addDays(k,1);
+  }
+  const legend = `<div class="legend"><span><i style="box-shadow:inset 0 0 0 1.5px var(--s3)"></i>朝・昼・夕がそろった日（kcal）</span><span><i style="box-shadow:inset 0 0 0 1.5px var(--line)"></i>そろっていない日（食数）</span></div>`;
+  return `${storeNote()}<div class="cal">${cells}</div>${legend}${renderMealDay(S.sel)}`;
+}
+function mealRow(id, m){
+  const t = RunFood.mealTotals(m);
+  return `<button class="card" style="border:0;text-align:left;width:100%" data-meal="${esc(id)}">
+    <div class="row between"><span><span class="pill ok">${esc(m.kind||"食事")}</span> <span class="small muted num">${esc(m.time||"")}</span>${m.source==="gemini"||m.source==="paste"?` <span class="pill">AIの推定</span>`:""}</span><b class="num">${RunFood.fmtKcal(t.kcal)} kcal</b></div>
+    <div class="small">${(m.items||[]).map(it=>esc(it.name)).join("・")||"—"}</div></button>`;
+}
+function renderMealDay(k){
+  const list = mealsOn(k), t = mealDay(k);
+  const share = RunFood.pfcShare(t);
+  const total = list.length ? `<div class="card"><div class="stats">
+      <div class="stat"><b class="num">${RunFood.fmtKcal(t.kcal)}</b><span>kcal</span></div>
+      <div class="stat"><b class="num">${t.has.protein?r1(t.protein):"—"}</b><span>たんぱく質 g</span></div>
+      <div class="stat"><b class="num">${t.has.fat?r1(t.fat):"—"}</b><span>脂質 g</span></div>
+      <div class="stat"><b class="num">${t.has.carb?r1(t.carb):"—"}</b><span>炭水化物 g</span></div></div>
+    <div class="small muted num">${[t.has.fiber?`食物繊維 ${r1(t.fiber)}g`:"", t.has.salt?`食塩相当量 ${r1(t.salt)}g`:"", share?`エネルギー比 たんぱく質${share.protein}%・脂質${share.fat}%・炭水化物${share.carb}%`:""].filter(Boolean).join(" ・ ")}</div>
+    ${t.complete ? "" : `<div class="small muted">朝食・昼食・夕食のどれかが未記録なので、記録した分だけの合計です。</div>`}</div>` : "";
+  const runs = runsOn(k);
+  const runTxt = runs.length ? `<div class="small muted num">この日のラン：${runs.map(([,r])=>`${r.distanceKm!=null?r1(r.distanceKm)+"km":"—"}`).join("・")}</div>` : "";
+  return `<div class="section"><div class="sec-h"><h2>${mdw(k)}</h2><span class="sub num">${list.length?`${list.length}食`:"記録なし"}</span></div>
+    ${list.length ? list.map(([id,m])=>mealRow(id,m)).join("") : `<button class="empty" data-new-meal="${k}">この日の食事はありません。タップして入れる</button>`}
+    ${total}${runTxt}
+    ${list.length ? `<div class="btns"><button class="btn ghost" data-new-meal="${k}">この日の食事を足す</button></div>` : ""}${mealNote}</div>`;
+}
+function renderMealWeeks(){
+  const cur = mondayOf(logicalToday());
+  const mons = new Set([cur]);
+  Object.values(DB.meals).forEach(m=>mons.add(mondayOf(m.date)));
+  const all = [...mons].filter(k=>k<=cur).sort().reverse();
+  const prev = addDays(cur, -7);
+  const list = S.oldMealWeeks ? all : all.filter(k=>k>=prev);
+  const older = all.length - all.filter(k=>k>=prev).length;
+  const moreBtn = older ? `<button class="btn ghost" data-old-mweeks="1">${S.oldMealWeeks ? "過去の週を閉じる" : `過去の週を見る（${older}週）`}</button>` : "";
+  return storeNote()+`<div class="section">${list.map(mealWeekCard).join("")}${moreBtn}</div>${mealNote}`;
+}
+function mealWeekCard(mon){
+  const st = mealWeekStats(mon), isCur = mon===mondayOf(logicalToday()), fk = "m:"+mon, folded = !!UI.folded[fk];
+  const title = `<button class="foldbtn" data-fold="${fk}" aria-expanded="${!folded}"><span class="chev">${folded?"▸":"▾"}</span><b class="num">${md(mon)} 〜 ${md(addDays(mon,6))}</b>${isCur?`<span class="pill">今週</span>`:""}</button>`;
+  if(folded) return `<div class="card folded">${title}<div class="small muted num">記録した日 ${st.recordedDays}日${st.avg.kcal!=null?` ・ 平均 ${Math.round(st.avg.kcal)}kcal`:""}</div></div>`;
+  if(!st.recordedDays) return `<div class="card">${title}<div class="small muted">この週の食事の記録はありません。</div></div>`;
+  const rows = RunFood.FIELDS.filter(f=>st.avg[f.key]!=null).map(f=>`<tr><td>${esc(f.label)}</td><td class="num">${f.key==="kcal"?Math.round(st.avg[f.key]):r1(st.avg[f.key])} ${esc(f.unit)}</td></tr>`).join("");
+  const b = bodyWeek(mon), km = weekStats(mon).km;
+  return `<div class="card">${title}
+    <div class="stats"><div class="stat"><b class="num">${st.recordedDays}<small style="font-size:11px"> 日</small></b><span>記録した日</span></div>
+      <div class="stat"><b class="num">${st.completeDays}<small style="font-size:11px"> 日</small></b><span>朝・昼・夕がそろった日</span></div>
+      <div class="stat"><b class="num">${st.avg.kcal!=null?Math.round(st.avg.kcal):"—"}</b><span>kcal 平均/日</span></div></div>
+    ${rows?`<table class="viz-table"><tr><th>項目</th><th class="num">1日の平均</th></tr>${rows}</table>`:`<div class="small muted">朝・昼・夕がそろった日がないので、平均は出していません。</div>`}
+    ${st.share?`<div class="small muted num">エネルギー比 たんぱく質${st.share.protein}%・脂質${st.share.fat}%・炭水化物${st.share.carb}%</div>`:""}
+    <div class="small muted num">${[`走った距離 ${r1(km)}km`, b.weight!=null?`体重 平均 ${r1(b.weight)}kg`:""].filter(Boolean).join(" ・ ")}</div>
+    <div class="small muted">平均は、朝・昼・夕がそろった日だけで出しています。体重の増減は1週で判断せず、数週間の傾向で見てください。</div></div>`;
+}
+function renderMealLog(){
+  const days = [...new Set(Object.values(DB.meals).map(m=>m.date))].sort().reverse().slice(0, 60);
+  const head = `<div class="section"><div class="stats"><div class="stat"><b class="num">${Object.keys(DB.meals).length}</b><span>食</span></div><div class="stat"><b class="num">${new Set(Object.values(DB.meals).map(m=>m.date)).size}</b><span>記録した日</span></div></div></div>`;
+  const body = days.length ? days.map(d=>{ const t = mealDay(d);
+    return `<div class="section"><div class="sec-h"><h2>${mdw(d)}</h2><span class="sub num">${t.has.kcal?`${Math.round(t.kcal)}kcal${t.complete?"":"（記録した分）"}`:""}</span></div>${mealsOn(d).map(([id,m])=>mealRow(id,m)).join("")}</div>`; }).join("")
+    : `<div class="empty">まだ食事の記録がありません。右下の＋から記録します。</div>`;
+  return storeNote()+head+body+(Object.keys(DB.meals).length ? `<p class="small muted">新しい順に、直近60日分まで表示しています。</p>` : "")+mealNote;
+}
+/* AIへの相談文用：期間の食事（1日ごと。長い期間は直近の日だけ） */
+function mealConsultRange(from, to){
+  if(!from) return "";
+  const days = daysBetween(from, to).filter(d=>mealsOn(d).length);
+  if(!days.length) return "";
+  const byDay = Object.fromEntries(days.map(d=>[d, mealsOn(d).map(([,m])=>m)]));
+  const lines = RunFood.consultText(byDay, days.slice(-14)).map(l=>`${md(l.d)}（${WD[dow(l.d)]}） ${l.text}`);
+  return (days.length>14 ? `（記録のある${days.length}日のうち、直近14日分）\n` : "") + lines.join("\n");
+}
+
+/* 写真を縮めて、推定に送る形（base64）にする。縮めた写真はこの画面を閉じると消える（保存しない） */
+function shrinkImage(file, maxPx){
+  return new Promise((resolve, reject)=>{
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = ()=>{
+      const sc = Math.min(1, maxPx/Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.width*sc)); c.height = Math.max(1, Math.round(img.height*sc));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const du = c.toDataURL("image/jpeg", 0.8);
+      resolve({mime:"image/jpeg", data: du.split(",")[1], url: du});
+    };
+    img.onerror = ()=>{ URL.revokeObjectURL(url); reject(new Error("この写真は読み込めませんでした。")); };
+    img.src = url;
+  });
+}
+const guessKind = () => { const h = +jstNowText().slice(11,13); return h>=5&&h<10 ? "朝食" : h>=10&&h<15 ? "昼食" : h>=17&&h<22 ? "夕食" : "間食"; };
+const blankItem = () => ({name:"", kcal:null, protein:null, fat:null, carb:null, fiber:null, salt:null});
+
+function openMeal(k0, id){
+  const cur = id ? DB.meals[id] : null;
+  const m = cur ? {...cur} : {date:k0, time: k0===logicalToday() ? jstNowText().slice(11,16) : "", kind: guessKind(), note:"", source:"manual"};
+  let items = cur && cur.items && cur.items.length ? cur.items.map(x=>({...x})) : [blankItem()];
+  let photo = null, source = m.source || "manual";
+  const gem = window.RunGemini ? RunGemini.status() : {configured:false};
+  const itemRow = (it,i) => `<div class="card"><div class="row between" style="gap:8px;align-items:flex-end"><div class="field" style="flex:1"><label for="mi_name_${i}">品目（量も書くと分かりやすい）</label><input id="mi_name_${i}" value="${esc(it.name||"")}"></div><button class="btn ghost sm" type="button" data-mi-del="${i}">消す</button></div>
+    <div class="mgrid">${RunFood.FIELDS.map(f=>`<div class="field"><label for="mi_${f.key}_${i}">${esc(MEAL_SHORT[f.key])}</label><input id="mi_${f.key}_${i}" inputmode="decimal" value="${it[f.key]!=null?esc(it[f.key]):""}" placeholder="—"></div>`).join("")}</div></div>`;
+  openSheet(`<h3>${id?"食事を直す":"食事を記録"}</h3>
+    <div class="grid2"><div class="field"><label for="mDate">日付</label><input type="date" id="mDate" value="${esc(m.date)}"></div>
+      <div class="field"><label for="mTime">時刻（任意）</label><input type="time" id="mTime" value="${esc(m.time||"")}"></div></div>
+    <div class="field"><label for="mKind">区分</label><select id="mKind">${RunFood.KINDS.map(x=>`<option${x===m.kind?" selected":""}>${esc(x)}</option>`).join("")}</select></div>
+    <div class="card"><div class="flabel">写真から推定する（任意）</div>
+      <div class="small muted">写真から品目と栄養をAIが見積もります。量・油・調味料で大きくずれるので、確認して直してから保存してください。写真は保存せず、この画面を閉じると消えます。</div>
+      <label class="btn ghost" for="mImg" style="text-align:center">写真を選ぶ<input type="file" id="mImg" accept="image/*" hidden></label>
+      <div id="mPhoto"></div>
+      ${gem.configured ? `<button class="btn primary" type="button" id="mGem" disabled>Gemini で推定する</button>` : `<div class="small muted">設定タブで Gemini の API キーを入れると、ここで推定できます。</div>`}
+      <div id="mAiMsg"></div>
+      <details><summary class="small" style="cursor:pointer;font-weight:700">ChatGPT など、ほかのAIで推定して貼り付ける</summary>
+        <div class="small muted">1. 下のボタンで頼む文章をコピー　2. AIのアプリに、写真と一緒に貼って送る　3. 返ってきた回答（{ から } まで）をここに貼る</div>
+        <button class="btn ghost" type="button" id="mCopyPrompt">頼む文章をコピー</button>
+        <div class="field"><label for="mPaste">AIの回答を貼り付け</label><textarea id="mPaste" rows="4"></textarea></div>
+        <button class="btn ghost" type="button" id="mParse">読み取って品目に入れる</button></details></div>
+    <div class="flabel">品目</div><div id="mItems"></div>
+    <button class="btn ghost" type="button" id="mAdd">品目を足す</button>
+    <div class="field"><label for="mNote">メモ</label><input id="mNote" value="${esc(m.note||"")}"></div>
+    <div class="small muted">数字は推定でかまいません。空欄の項目は記録しません。</div>
+    <div id="mErr"></div>
+    <div class="btns"><button class="btn primary" id="mSave">保存</button>${id?`<button class="btn danger" id="mDel">削除</button>`:""}<button class="btn ghost" data-close-sheet="1">やめる</button></div>`, sh=>{
+    const draw = () => { $("mItems").innerHTML = items.map(itemRow).join(""); };
+    // 入力中の内容を items に取り込む。範囲外・読めない数は bad に（保存を止める）
+    const collect = () => {
+      const bad = [];
+      items = items.map((it,i)=>{
+        const o = {name: ($("mi_name_"+i).value||"").trim().slice(0,40)};
+        for(const f of RunFood.FIELDS){
+          const raw = $("mi_"+f.key+"_"+i).value.trim();
+          if(raw===""){ o[f.key] = null; continue; }
+          const v = RunFood.toNum(raw);
+          if(v==null || v<f.min || v>f.max){ bad.push(`${o.name||`品目${i+1}`}の${f.label}（${f.min}〜${f.max}${f.unit}）`); o[f.key] = null; }
+          else o[f.key] = Math.round(v*Math.pow(10,f.dp))/Math.pow(10,f.dp);
+        }
+        return o;
+      });
+      return bad;
+    };
+    const addItems = list => { collect(); items = items.filter(it=>it.name || RunFood.KEYS.some(k=>it[k]!=null)).concat(list); draw(); };
+    draw();
+    $("mAdd").onclick = ()=>{ collect(); items.push(blankItem()); draw(); };
+    $("mItems").onclick = e=>{ const b = e.target.closest("[data-mi-del]"); if(!b) return; collect(); items.splice(+b.dataset.miDel, 1); if(!items.length) items.push(blankItem()); draw(); };
+    $("mImg").onchange = async e=>{
+      const f = e.target.files[0]; if(!f) return;
+      try{ photo = await shrinkImage(f, 1024); $("mPhoto").innerHTML = `<img src="${photo.url}" alt="選んだ食事の写真" style="max-height:160px;border-radius:8px">`; if($("mGem")) $("mGem").disabled = false; }
+      catch(err){ photo = null; $("mAiMsg").innerHTML = `<div class="note bad small">${esc(err.message)}</div>`; }
+    };
+    if($("mGem")) $("mGem").onclick = async ()=>{
+      if(!photo) return;
+      $("mGem").disabled = true; $("mAiMsg").innerHTML = `<div class="small muted">推定しています…</div>`;
+      try{
+        const r = await RunGemini.ask([RunFood.estimateTurn(photo, $("mNote").value)], null, {json:true});
+        const est = RunFood.parseEstimate(r.text);
+        if(est.error){ $("mAiMsg").innerHTML = `<div class="note bad small">${esc(est.error)}</div>`; }
+        else { addItems(est.items); source = "gemini"; if(est.note && !$("mNote").value.trim()) $("mNote").value = est.note; $("mAiMsg").innerHTML = `<div class="note ok small">${est.items.length}品目を入れました。量や数字を確かめて、違うところは直してください。</div>`; }
+      }catch(err){ $("mAiMsg").innerHTML = gemErrHtml(err); }
+      $("mGem").disabled = false;
+    };
+    $("mCopyPrompt").onclick = async ()=>{ toast(await copyText(RunFood.ESTIMATE_PROMPT) ? "コピーしました。写真と一緒にAIへ送ってください" : "コピーできませんでした"); };
+    $("mParse").onclick = ()=>{
+      const est = RunFood.parseEstimate($("mPaste").value);
+      if(est.error){ $("mAiMsg").innerHTML = `<div class="note bad small">${esc(est.error)}</div>`; return; }
+      addItems(est.items); source = "paste"; if(est.note && !$("mNote").value.trim()) $("mNote").value = est.note;
+      $("mAiMsg").innerHTML = `<div class="note ok small">${est.items.length}品目を入れました。量や数字を確かめて、違うところは直してください。</div>`;
+    };
+    $("mSave").onclick = ()=>{
+      const bad = collect();
+      if(bad.length){ $("mErr").innerHTML = `<div class="note bad small">入力を確かめてください：${bad.map(esc).join("、")}</div>`; return; }
+      const kept = items.filter(it=>it.name || RunFood.KEYS.some(k=>it[k]!=null));
+      if(kept.some(it=>!it.name)){ $("mErr").innerHTML = `<div class="note bad small">数字のある品目には、名前を入れてください。</div>`; return; }
+      if(!kept.length){ $("mErr").innerHTML = `<div class="note bad small">品目を1つ以上入れてください。</div>`; return; }
+      const date = $("mDate").value; if(!date){ $("mErr").innerHTML = `<div class="note bad small">日付を入れてください。</div>`; return; }
+      const rec = {date, time: $("mTime").value || null, kind: $("mKind").value, items: kept.map(it=>RunFood.normalizeItem(it)), note: $("mNote").value.trim(), source, createdAt: m.createdAt || jstNowText()};
+      const key2 = id || `${date.replace(/-/g,"")}-${Date.now().toString(36)}`;
+      DB.meals[key2] = rec; persist();
+      if(!storageOK){ $("mErr").innerHTML = `<div class="note bad small">この端末に保存できませんでした。</div>`; return; }
+      S.sel = date; const d = fromKey(date); S.view = {y:d.getUTCFullYear(), m:d.getUTCMonth()};
+      closeSheet(); render(); toast("食事を記録しました");
+    };
+    const del = $("mDel");
+    if(del) del.onclick = ()=>{ if(del.dataset.armed){ delete DB.meals[id]; persist(); closeSheet(); render(); toast("食事の記録を消しました"); } else { del.dataset.armed="1"; del.textContent="もう一度押すと削除"; } };
+  });
 }
 
 /* ---------- sheet ---------- */
@@ -1435,6 +1646,7 @@ const SAFETY_RULES = `・医療的な診断はしない。痛み・違和感の�
 ・手首の光学式心拍は誤作動することがある。明らかにおかしい値は除外して、除外したと書く
 ・安静時心拍が普段より5以上高い日や、睡眠が6時間未満の日が続いていれば、疲労のサインとして負荷を上げない理由に使う
 ・体重の増減を理由に食事制限や減量を勧めない
+・食事の記録は写真などからの推定値で、誤差が大きい。数値を理由に食事を減らす・控えるよう勧めない。朝・昼・夕がそろわない日の合計は少なく出る
 ・書かれていない項目や「記録なし」の項目は、無いものとして扱い、推測で埋めない
 ・回復時間は「大きいほど回復に時間がかかる」という意味で、大きいほど良いわけではない
 ・指摘は3つまで。数値の根拠をつける`;
@@ -1508,6 +1720,7 @@ function buildConsult(o){
   if(t.entries.length >= 2 && (o.scope==="multi" || o.purpose==="growth")) parts.push(`【比較（古い順）】\n${compareLines(t.entries)}`);
   if(o.purpose==="growth" || o.scope==="period") parts.push(`【1週ごとの推移（距離・平均ペース・平均心拍）】\n${weeklyTrend(ctxFrom, ctxTo)}`);
   parts.push(`【体の記録（ヘルスケア・体重計から。体重は1日ごとに水分や食事で上下するので、数週間の傾向で見てください）】\n${bodyConsultRange(t.from, t.to)}`);
+  { const ml = mealConsultRange(ctxFrom, ctxTo); if(ml) parts.push(`【食事の記録（本人が入れた推定値。誤差が大きい）】\n${ml}`); }
   parts.push(`【直近4週の要約（${md(mondayOf(ctxTo))}の週より前）】\n${hist}`);
   if(planDays.length) parts.push(`【${planDays.length===28?"これから4週間":planDays.length===7&&o.purpose==="next"?"これから1週間":"来週"}の今の予定】\n${planList(planDays)}`);
   if(o.scope==="week" && DB.weeks[o.mon]){ const w = DB.weeks[o.mon]; parts.push(`【アプリの自動判定（参考）】\n${w.headline}／${w.proposalReason}`); }
@@ -1774,6 +1987,7 @@ function mergeData(d){
   for(const [k,v] of Object.entries(d.body||{})) DB.body[k] = {...(DB.body[k]||{}), ...v};
   for(const [k,v] of Object.entries(d.insights||{})) if(!DB.insights[k]) DB.insights[k] = v;
   for(const [k,v] of Object.entries(d.shoes||{})) if(!DB.shoes[k]) DB.shoes[k] = v;
+  for(const [k,v] of Object.entries(d.meals||{})) if(!DB.meals[k]) DB.meals[k] = v;
   if(d.profile && !DB.profile) DB.profile = d.profile;
   persist(); render();
   return Object.keys(DB.runs).length - before;
@@ -1781,7 +1995,7 @@ function mergeData(d){
 function importData(file){
   const fr = new FileReader();
   fr.onload = ()=>{ try{ const d = JSON.parse(fr.result); if(!d || typeof d.runs!=="object" || typeof d.plans!=="object") throw 0;
-    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, insights:d.insights||{}, shoes:d.shoes||{}, deleted:d.deleted||{}, profile:d.profile||null, profileMtime:d.profileMtime??null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()};
+    DB = {runs:d.runs, plans:d.plans, weeks:d.weeks||{}, body:d.body||{}, insights:d.insights||{}, shoes:d.shoes||{}, meals:d.meals||{}, deleted:d.deleted||{}, profile:d.profile||null, profileMtime:d.profileMtime??null, healthImportedAt:d.healthImportedAt||null, createdAt:d.createdAt||jstNowText()};
     // 同期中は「読み込んだファイルにない記録」を削除扱いにしない（ほかの端末の記録を消さないため）。読み込んだ内容は送る
     if(window.RunSync) RunSync.adopt(DB);
     persist(true); render(); toast("データを読み込みました"); }
@@ -1922,6 +2136,13 @@ document.addEventListener("click", e=>{
   if(e.target.id==="syncBar"){ S.tab = "set"; render(); const el = $("syncSection"); if(el) el.scrollIntoView({block:"start"}); return; }
   if(e.target.id==="moveCopy"){ const t = JSON.stringify(DB); navigator.clipboard.writeText(t).then(()=>toast("コピーしました。移す先で貼り付けてください")).catch(()=>{ const a=$("moveTxt"); a.value=t; a.focus(); a.select(); toast("文字を選択しました。コピーしてください"); }); return; }
   if(e.target.id==="moveIn"){ try{ const n = mergeData(JSON.parse($("moveTxt").value.trim())); toast(`取り込みました（記録 +${n}件）`); }catch(err){ toast("貼り付けた内容を読み取れませんでした"); } return; }
+  { const mb = e.target.closest("[data-meal],[data-new-meal],[data-old-mweeks]");
+    if(mb){
+      if(mb.dataset.meal){ const m = DB.meals[mb.dataset.meal]; if(m) openMeal(m.date, mb.dataset.meal); }
+      else if(mb.dataset.newMeal) openMeal(mb.dataset.newMeal);
+      else { S.oldMealWeeks = !S.oldMealWeeks; render(); }
+      return;
+    } }
   if(e.target.id==="raceSave"){
     const date = $("raceDate").value, sec = RunRace.parseTime($("raceTime").value);
     if(!RunRace.validDate(date)){ toast("レースの日を入れてください"); return; }
@@ -1949,7 +2170,7 @@ document.addEventListener("click", e=>{
   if(!t) return;
   if(t.dataset.bodyDay){ openBody(t.dataset.bodyDay); return; }
   if(t.dataset.changes){ openChanges(); return; }
-  if(t.dataset.page){ S.page = t.dataset.page==="body" ? "body" : "run"; UI.page = S.page; saveUI(); S.cmp = null; render(); window.scrollTo(0,0); return; }
+  if(t.dataset.page){ S.page = t.dataset.page==="body" ? "body" : t.dataset.page==="meal" ? "meal" : "run"; UI.page = S.page; saveUI(); S.cmp = null; render(); window.scrollTo(0,0); return; }
   if(t.dataset.period){ const [pref, mode] = t.dataset.period.split(":"); UI[pref+"Period"] = mode; saveUI(); render(); return; }
   if(t.dataset.consultPeriod){ const pref = t.dataset.consultPeriod, p = periodOf(pref); openConsult(pref==="body" ? {kind:"body", scope:"period", from:p.from, to:p.to, purpose:"review"} : {scope:"period", from:p.from, to:p.to, purpose:"growth"}); return; }
   if(t.dataset.consultBweek){ const m = t.dataset.consultBweek; openConsult({kind:"body", scope:"period", from:m, to:addDays(m,6), purpose:"review"}); return; }
@@ -1999,7 +2220,7 @@ const toTop = $("toTop");
 const onScroll = () => { toTop.hidden = window.scrollY < 600 || !!S.cmp; };
 window.addEventListener("scroll", onScroll, {passive:true});
 toTop.onclick = () => window.scrollTo({top:0, behavior:"smooth"});
-$("fab").onclick = ()=>{ const k = S.tab==="cal" ? S.sel : logicalToday(); if(isBody()) openBody(k); else openNewRun(k); };
+$("fab").onclick = ()=>{ const k = S.tab==="cal" ? S.sel : logicalToday(); if(isBody()) openBody(k); else if(isMeal()) openMeal(k); else openNewRun(k); };
 // 月を移す。dir：-1 で前の月、+1 で次の月。スワイプのときは、動いた向きから新しい月がすべり込むように見せる
 function goMonth(dir, slide){
   S.view.m += dir; if(S.view.m<0){S.view.m=11;S.view.y--;} if(S.view.m>11){S.view.m=0;S.view.y++;}

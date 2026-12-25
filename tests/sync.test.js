@@ -308,3 +308,22 @@ test("シューズ：追跡・年ごとのファイル・マージ・削除の�
   S.mergeInto(stale, S.sliceYear(db, "2026"));
   assert.equal(stale.shoes["20261225-abc"], undefined);
 });
+
+/* ---------- 食事（v2.24） ---------- */
+test("食事：記録と同じように追跡・年ごとのファイル・マージ・削除の印が働く", () => {
+  S._reset();
+  const db = {...fresh(), meals: {}};
+  S.initTracker(clone(db));
+  db.meals["20261225-xyz"] = {date: "2026-12-25", kind: "昼食", items: [{name: "テスト定食", kcal: 700}], source: "manual"};
+  assert.deepEqual(S.track(db, 1000), ["2026"]);
+  assert.equal(db.meals["20261225-xyz"].mtime, 1000);
+  const other = {...fresh(), meals: {}};
+  S.mergeInto(other, S.sliceYear(db, "2026"));
+  assert.equal(other.meals["20261225-xyz"].items[0].name, "テスト定食");
+  delete db.meals["20261225-xyz"];
+  S.track(db, 2000);
+  assert.equal(db.deleted["meals/20261225-xyz"], 2000);
+  const stale = {...fresh(), meals: {"20261225-xyz": {date: "2026-12-25", kind: "昼食", items: [], mtime: 1000}}};
+  S.mergeInto(stale, S.sliceYear(db, "2026"));
+  assert.equal(stale.meals["20261225-xyz"], undefined);
+});

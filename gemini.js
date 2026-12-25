@@ -32,11 +32,12 @@ function cleanKey(v){
 const clear = () => { try{ root.localStorage.removeItem(STORE); }catch(e){} };
 
 /* ---------- 送る内容と、返ってきた内容 ---------- */
-/* history：[{role:"user"|"model", text}]。続けて質問するときは、それまでのやりとりも一緒に送る */
-function buildRequest(history){
+/* history：[{role:"user"|"model", text, images?:[{mime, data(base64)}]}]。続けて質問するときは、それまでのやりとりも一緒に送る。
+   images は食事の写真など（画像を先に、文章をあとに並べる）。opts.json は、JSONで答えてもらうとき（ゆらぎの小さい設定にする） */
+function buildRequest(history, opts){
   return {
-    contents: history.map(h=>({role: h.role==="model" ? "model" : "user", parts: [{text: String(h.text||"")}]})),
-    generationConfig: {temperature: 0.4},
+    contents: history.map(h=>({role: h.role==="model" ? "model" : "user", parts: [...(h.images||[]).map(im=>({inlineData: {mimeType: im.mime, data: im.data}})), {text: String(h.text||"")}]})),
+    generationConfig: opts && opts.json ? {temperature: 0.2, responseMimeType: "application/json"} : {temperature: 0.4},
   };
 }
 /* 返ってきた JSON から回答の文字を取り出す。取り出せなければ {error} */
@@ -93,14 +94,14 @@ async function call(path, opts){
   if(!res.ok){ const e = new Error(errorMessage(res.status, body)); e.status = res.status; e.detail = body && body.error && body.error.message || ""; e.noFree = res.status === 429 && noFreeQuota(body); throw e; }
   return body;
 }
-const generate = (model, history, signal) => call(`models/${encodeURIComponent(model)}:generateContent`, {method:"POST", body: JSON.stringify(buildRequest(history)), signal});
+const generate = (model, history, signal, opts) => call(`models/${encodeURIComponent(model)}:generateContent`, {method:"POST", body: JSON.stringify(buildRequest(history, opts)), signal});
 /* history を送って回答の文字を返す。
    選んだモデルが見つからない・使えない（404。古くなって終わったモデルなど）ときは、このキーで使えるモデルを順に試し、
    使えたモデルに自動で切り替えて保存する（結果の switchedTo に新しいモデル名） */
-async function ask(history, signal){
+async function ask(history, signal, opts){
   const cur = status().model;
   let j, switchedTo = null;
-  try{ j = await generate(cur, history, signal); }
+  try{ j = await generate(cur, history, signal, opts); }
   catch(e){
     // 見つからない（404）か、無料の枠では使えない（429・上限0）ときは、ほかのモデルを試す
     if(e.status !== 404 && !e.noFree) throw e;
@@ -108,7 +109,7 @@ async function ask(history, signal){
     try{ list = (await listModels()).filter(m=>m !== cur); }catch(e2){ throw e; }
     let last = e;
     for(const m of list.slice(0, 6)){
-      try{ j = await generate(m, history, signal); switchedTo = m; break; }
+      try{ j = await generate(m, history, signal, opts); switchedTo = m; break; }
       catch(e3){ last = e3; if(e3.status !== 404 && e3.status !== 400 && e3.status !== 403 && !e3.noFree) throw e3; }
     }
     if(!switchedTo){ const err = new Error(list.length ? `このキーで使えるモデルが見つかりませんでした（${Math.min(list.length,6)}個試しました）。Google AI Studio でキーが有効か確かめてください。` : last.message); err.status = last.status; err.detail = last.detail; throw err; }
